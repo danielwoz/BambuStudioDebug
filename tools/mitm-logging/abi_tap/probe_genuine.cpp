@@ -65,9 +65,13 @@ int main(int argc, char** argv) {
     auto dp  = (int(*)(void*))R(h, "bambu_network_disconnect_printer");
     if (!gv || !ca || !scd || !cp || !smp) { std::fprintf(stderr, "missing core symbols\n"); return 2; }
 
-    bool consistent = cdc ? cdc(false) : true;
-    std::string ver = gv();
-    if (!consistent) ver = "00.00.00.00";
+#ifdef NDEBUG
+    bool is_debug = false;
+#else
+    bool is_debug = true;
+#endif
+    bool consistent = cdc ? cdc(is_debug) : true;
+    std::string ver = consistent ? gv() : "00.00.00.00";
     std::fprintf(stderr, "get_version=%s debug_consistent=%d\n", ver.c_str(), consistent);
     const char* expect = std::getenv("BAMBU_EXPECTED_PLUGIN_PREFIX");
     if (expect && *expect) {

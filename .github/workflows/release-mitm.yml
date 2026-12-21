@@ -64,6 +64,9 @@ jobs:
           [ -f docs/SOCKLOG_LISTENER.md ] && cp docs/SOCKLOG_LISTENER.md "dist/${NAME}/docs/SOCKLOG_LISTENER.md" || true
           [ -f docs/MITM_TAMPER_VERDICT.md ] && cp docs/MITM_TAMPER_VERDICT.md "dist/${NAME}/docs/MITM_TAMPER_VERDICT.md" || true
           [ -f docs/RELEASES.md ] && cp docs/RELEASES.md "dist/${NAME}/docs/RELEASES.md" || true
+          [ -f version.inc ] && cp version.inc "dist/${NAME}/version.inc" || true
+          [ -d resources/cert ] && mkdir -p "dist/${NAME}/resources" && cp -r resources/cert "dist/${NAME}/resources/cert" || true
+          python3 tools/mitm-logging/version_defaults.py > "dist/${NAME}/versions.json"
           cat > "dist/${NAME}/USAGE.txt" <<EOF
           BambuStudioDebug MITM capture tooling for BambuStudio ${VER} (Linux only)
           =========================================================================
@@ -80,6 +83,8 @@ jobs:
             1. HTTPS:  tools/mitm-logging/capture.sh --studio /path/to/bambu-studio
                        (log in, reproduce the issue, quit)
             2. SSDP:   python3 tools/mitm-logging/ssdp_sniff.py --seconds 20 --out ssdp.jsonl
+            2b. Probe: tools/mitm-logging/abi_tap/probe_genuine.sh <dev_id> <ip> <access_code> [genuine.so]
+                       (version.inc, versions.json and resources/cert are bundled for the defaults)
             3. Import: python3 tools/mitm-logging/import_flow.py <log> --flow <flow> -o flow.json
             4. Drop flow.json into the OBN tree:
                  tests/wire-fixtures/linux/<network_plugin_version>/<channel>/<model>/<flow>/flow.json

@@ -13,7 +13,7 @@ replaced with fixed placeholders; the printer IP becomes 192.168.1.2 and public
 addresses become TEST-NET (203.0.113.x). The output is a pure log of the wire
 shape and carries no live values.
 
-    import_tutk_flow.py socklog.txt -o flow.json [--model h2s] [--version 02.09.02.50] [--slicer-version 02.09.02.65]
+    import_tutk_flow.py socklog.txt -o flow.json [--model h2s] [--version <net_ver>] [--slicer-version <slicer_ver>]
 """
 import argparse
 import ipaddress
@@ -21,6 +21,9 @@ import json
 import sys
 
 import tutk_decode as T
+from version_defaults import detect_defaults
+
+_DEFAULT_NET_VER, _DEFAULT_SLICER_VER = detect_defaults()
 
 # Fixed anonymization placeholders (format-preserving, obviously synthetic).
 UID_PLACEHOLDER = "TUTKUID0000000000000"   # 20-char uppercase, like a real UID
@@ -109,7 +112,7 @@ def _anon_fields(kind, info, anon):
     return f
 
 
-def build_fixture(datagrams, model, version, slicer_version="02.09.02.65"):
+def build_fixture(datagrams, model, version, slicer_version=_DEFAULT_SLICER_VER):
     anon = Anonymizer()
     # Identify the printer: the private-LAN peer of the DTLS session port.
     for _ts, call, _fd, peer, raw in datagrams:
@@ -287,10 +290,10 @@ def main(argv=None):
     ap.add_argument("capture", help="socklog.txt or .pcap of a genuine TUTK session")
     ap.add_argument("-o", "--out", required=True, help="output flow.json path")
     ap.add_argument("--model", default="h2s", help="printer model (default h2s)")
-    ap.add_argument("--version", default="02.09.02.50",
-                    help="network_plugin_version (default 02.09.02.50)")
-    ap.add_argument("--slicer-version", dest="slicer_version", default="02.09.02.65",
-                    help="slicer_client_version (default 02.09.02.65)")
+    ap.add_argument("--version", default=_DEFAULT_NET_VER,
+                    help=f"network_plugin_version (default {_DEFAULT_NET_VER})")
+    ap.add_argument("--slicer-version", dest="slicer_version", default=_DEFAULT_SLICER_VER,
+                    help=f"slicer_client_version (default {_DEFAULT_SLICER_VER})")
     args = ap.parse_args(argv)
 
     if args.capture.endswith(".pcap") or args.capture.endswith(".pcapng"):
