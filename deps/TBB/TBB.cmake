@@ -5,6 +5,19 @@
 # flags into bare '=<availability>' tokens (LNK/compile failure).
 set(_tbb_patch "")
 set(_tbb_strict "")
+# Optional hwloc binding: skip oneTBB's pkg-config search for hwloc when its
+# headers are not installed, so tbbbind targets are not built.
+set(_tbb_hwloc "")
+if (NOT MSVC AND NOT APPLE)
+    find_path(_TBB_HWLOC_INCLUDE_DIR hwloc.h)
+    if (NOT _TBB_HWLOC_INCLUDE_DIR)
+        set(_tbb_hwloc -DTBB_DISABLE_HWLOC_AUTOMATIC_SEARCH=ON)
+    endif ()
+endif ()
+if (NOT MSVC AND NOT APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    # clang 18 treats warnings-as-errors in oneTBB's ittnotify headers as fatal.
+    set(_tbb_strict -DTBB_STRICT=OFF)
+endif ()
 if (MSVC)
     # Removes the hard-coded /GL (blocks ARM64EC links) and guards TSX
     # intrinsics against ARM64EC. On x64 this only drops LTCG (same code).
@@ -24,6 +37,7 @@ bambustudio_add_cmake_project(
     CMAKE_ARGS
         -DCMAKE_POLICY_VERSION_MINIMUM=3.5
         ${_tbb_strict}
+        ${_tbb_hwloc}
         -DTBB_BUILD_SHARED=OFF
         -DTBB_BUILD_TESTS=OFF
         -DTBB_TEST=OFF
