@@ -4,12 +4,12 @@
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ModelArrange.hpp"
 #include "slic3r/GUI/Plater.hpp"
-#include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
 #include "libnest2d/common.hpp"
 
 #include <algorithm>
 #include <numeric>
+#include "libslic3r/Log.hpp"
 
 namespace Slic3r {
 namespace GUI {
@@ -42,7 +42,7 @@ void FillBedJob::prepare()
     sel_id = std::max(sel_id, 0);
 
     int sel_ret = plate_list.select_plate_by_obj(m_object_idx, sel_id);
-    BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(":select plate obj_id %1%, ins_id %2%, ret %3%}") % m_object_idx % sel_id % sel_ret;
+    BOOST_LOG_TRIVIAL(debug) << boost::format("select plate obj_id %1%, ins_id %2%, ret %3%}") % m_object_idx % sel_id % sel_ret;
 
     PartPlate* plate = plate_list.get_curr_plate();
     Model& model = m_plater->model();
@@ -122,7 +122,8 @@ void FillBedJob::prepare()
 
     if (m_selected.empty()) return;
 
-    bool enable_wrapping = global_config.option<ConfigOptionBool>("enable_wrapping_detection")->value;
+    const auto* opt_enable_wrapping = global_config.option<ConfigOptionBool>("enable_wrapping_detection");
+    bool enable_wrapping = opt_enable_wrapping ? opt_enable_wrapping->value : false;
     //add the virtual object into unselect list if has
     double scaled_exclusion_gap = scale_(1);
     plate_list.preprocess_exclude_areas(params.excluded_regions, enable_wrapping, 1, scaled_exclusion_gap);
@@ -170,6 +171,12 @@ void FillBedJob::prepare()
             ModelObject *mo = m_plater->model().objects[m_object_idx];
             ModelObject* newObj = m_plater->model().add_object(*mo);
             newObj->name = mo->name +" "+ std::to_string(p.itemid);
+            // add_object copies part_guid; force new GUIDs so assembly sync does
+            // not treat fill-bed copies as already mapped to the source object
+            // (same as Selection paste_objects_from_clipboard).
+            for (ModelVolume *mv : newObj->volumes)
+                if (mv->is_model_part())
+                    mv->ensure_part_guid(true);
             for (ModelInstance *newInst : newObj->instances) {
                 newInst->set_transformation(mi_orig_trafo);
                 newInst->apply_arrange_result(p.translation.cast<double>(), p.rotation);
@@ -227,7 +234,7 @@ void FillBedJob::process()
     params.do_final_align = false;
 
     if (m_bedpts.empty()) {
-        BOOST_LOG_TRIVIAL(warning) << "FillBedJob::process: empty m_bedpts, abort";
+        BOOST_LOG_TRIVIAL(warning) << "empty m_bedpts, abort";
         update_status(m_status_range, _L("Bed filling aborted: invalid bed shape."));
         return;
     }
@@ -352,6 +359,7 @@ void FillBedJob::process()
                 m_selected[i].bed_idx = 0;
                 ++cell_idx;
                 ++placed;
+                m_selected[i].itemid = static_cast<int>(placed);
             } else {
                 m_selected[i].bed_idx = -1;
                 ++skipped;
@@ -398,7 +406,7 @@ void FillBedJob::finalize()
     if (added_cnt > 0) {
         for (ArrangePolygon& ap : m_selected) {
             if (ap.bed_idx != 0) {
-                BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(":skipped: bed_id %1%, trans {%2%,%3%}") % ap.bed_idx % unscale<double>(ap.translation(X)) % unscale<double>(ap.translation(Y));
+                BOOST_LOG_TRIVIAL(debug) << boost::format("skipped: bed_id %1%, trans {%2%,%3%}") % ap.bed_idx % unscale<double>(ap.translation(X)) % unscale<double>(ap.translation(Y));
                 continue;
             }
             else
@@ -412,7 +420,7 @@ void FillBedJob::finalize()
 
             ap.apply();
 
-            BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(":selected: bed_id %1%, trans {%2%,%3%}") % ap.bed_idx % unscale<double>(ap.translation(X)) % unscale<double>(ap.translation(Y));
+            BOOST_LOG_TRIVIAL(debug) << boost::format("selected: bed_id %1%, trans {%2%,%3%}") % ap.bed_idx % unscale<double>(ap.translation(X)) % unscale<double>(ap.translation(Y));
         }
 
         int   newSize = m_plater->model().objects.size();
@@ -422,7 +430,7 @@ void FillBedJob::finalize()
             obj_list->update_printable_state(i, 0);
         }
 
-        BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << ": paste_objects_into_list";
+        BOOST_LOG_TRIVIAL(debug) << "paste_objects_into_list";
 
         m_plater->update();
     }

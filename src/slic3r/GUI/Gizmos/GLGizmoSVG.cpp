@@ -33,7 +33,6 @@
 #include "nanosvg/nanosvg.h" // load SVG file
 
 #include <wx/display.h> // detection of change DPI
-#include <boost/log/trivial.hpp>
 
 
 #include <GL/glew.h>
@@ -50,6 +49,7 @@
 #include <libslic3r/SLA/ReprojectPointsOnMesh.hpp>
 #include <libslic3r/CutSurface.hpp> // use surface cuts
 #include "slic3r/GUI/Jobs/Worker.hpp"
+#include "libslic3r/Log.hpp"
 using namespace Slic3r;
 using namespace Slic3r::Emboss;
 using namespace Slic3r::GUI;
@@ -154,14 +154,25 @@ EmbossShape select_shape(std::string_view filepath, double tesselation_tolerance
         return {};
     }
 
+    // Set default and unchanging scale
+    NSVGLineParams params{tesselation_tolerance};
+
+    // The parser reads neither <style> rules nor clip paths, so a file that keeps its colors
+    // in a style block would lose them and clipped artwork would arrive whole.
+    std::unique_ptr<std::string> file_data = read_from_disk(svg.path);
+    if (file_data == nullptr) {
+        show_error(nullptr, GUI::format(_u8L("File does NOT exist (%1%)."), svg.path));
+        return {};
+    }
+    svg.file_data = std::make_unique<std::string>(prepare_svg(*file_data));
+
     if (init_image(svg) == nullptr) {
         show_error(nullptr, GUI::format(_u8L("Nano SVG parser can't load from file (%1%)."), svg.path));
         return {};
     }
 
-    // Set default and unchanging scale
-    NSVGLineParams params{tesselation_tolerance};
-    shape.shapes_with_ids = create_shape_with_ids(*svg.image, params);
+    const std::vector<ExPolygons> clips = collect_clip_regions(*svg.image, params);
+    shape.shapes_with_ids = create_shape_with_ids(*svg.image, params, &clips);
 
     // Must contain some shapes !!!
     if (shape.shapes_with_ids.empty()) {
@@ -1355,7 +1366,7 @@ void GLGizmoSVG::draw_window()
         draw_model_type();
     }
     if (!m_can_use_surface) {
-        m_imgui->text_wrapped(_L("Tip:If you want to place svg file on another part surface,you should select part first, and then drag svg file to the part surface."),
+        m_imgui->text_wrapped(_L("Tip: If you want to place an SVG file on another part surface, select the part first, then drag the SVG file to the part surface."),
                               m_gui_cfg->input_offset + m_gui_cfg->input_width + m_gui_cfg->icon_width);
     }
 }
@@ -2168,6 +2179,10 @@ void GLGizmoSVG::register_single_mesh_pick()
         }
         auto world_tran = v->get_instance_transformation() * v->get_volume_transformation();
         auto mesh       = const_cast<TriangleMesh *>(v->ori_mesh);
+        // PickRaycaster dereferences mesh unconditionally (MeshRaycaster(*mesh)); a
+        // volume without an original mesh would crash the raycaster setup.
+        if (mesh == nullptr)
+            continue;
         if (m_mesh_raycaster_map.find(v) != m_mesh_raycaster_map.end()) {
             m_mesh_raycaster_map[v]->world_tran.set_from_transform(world_tran.get_matrix());
         } else {

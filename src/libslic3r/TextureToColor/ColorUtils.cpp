@@ -9,6 +9,8 @@
 #include <iostream>
 #include <numeric>
 
+#include <boost/next_prior.hpp>
+
 #include <CGAL/AABB_face_graph_triangle_primitive.h>
 #include <CGAL/AABB_traits.h>
 #include <CGAL/AABB_tree.h>
@@ -24,8 +26,8 @@
 #include <tbb/parallel_for.h>
 
 #include "CgalUtils.hpp"
-#include "KdTree.hpp"
-#include <boost/log/trivial.hpp>
+#include "libslic3r/AABBTreeIndirect.hpp"
+#include "libslic3r/Log.hpp"
 
 namespace Slic3r { namespace tex2color {
 namespace color_utils {
@@ -50,6 +52,10 @@ namespace PMP = CGAL::Polygon_mesh_processing;
 
 using cgalutils::CGALMesh;
 using CGALKernel = cgalutils::Kernel;
+
+static constexpr double TOPO_SMOOTH_WEIGHT_THRESHOLD = 0.3;
+// Skip adaptive clustering when unique colors are already at or below this count.
+static constexpr std::size_t ADAPTIVE_CLUSTER_SKIP_UNIQUE_COUNT = 32;
 
 namespace detail {
 template<typename Mesh>
@@ -233,26 +239,32 @@ static bool smooth_region_geom_boundary(CGALMesh& mesh, std::vector<std::size_t>
     std::vector<std::vector<CGAL::SM_Vertex_index>> polylines;
     std::unordered_set<CGAL::SM_Edge_index> visited_edges;
 
-    std::function<void(std::vector<CGAL::SM_Vertex_index>&)> trace_polyline = [&](std::vector<CGAL::SM_Vertex_index>& polyline) -> void {
-        if (polyline.empty()) {
-            return;
-        }
-        CGAL::SM_Vertex_index curr_vtx = polyline.back();
-        if (map_vtx_to_degree[curr_vtx] != 2) {
-            return;
-        }
-        for (const auto& halfedge : mesh.halfedges_around_target(mesh.halfedge(curr_vtx))) {
-            CGAL::SM_Edge_index edge = mesh.edge(halfedge);
-            if (visited_edges.count(edge) || !segment_boundary_edges.count(edge)) {
-                continue;
+    // Walk degree-2 chains iteratively. Recursing through std::function cannot
+    // tail-call and overflows the default macOS pthread stack on long color
+    // region boundaries.
+    auto trace_polyline = [&](std::vector<CGAL::SM_Vertex_index>& polyline) {
+        while (!polyline.empty()) {
+            CGAL::SM_Vertex_index curr_vtx = polyline.back();
+            if (map_vtx_to_degree[curr_vtx] != 2) {
+                return;
             }
-            visited_edges.insert(edge);
-            CGAL::SM_Vertex_index adj_vtx = mesh.source(halfedge);
-            if (!map_vtx_to_degree.count(adj_vtx)) {
-                continue;
+            bool extended = false;
+            for (const auto& halfedge : mesh.halfedges_around_target(mesh.halfedge(curr_vtx))) {
+                CGAL::SM_Edge_index edge = mesh.edge(halfedge);
+                if (visited_edges.count(edge) || !segment_boundary_edges.count(edge)) {
+                    continue;
+                }
+                visited_edges.insert(edge);
+                CGAL::SM_Vertex_index adj_vtx = mesh.source(halfedge);
+                if (!map_vtx_to_degree.count(adj_vtx)) {
+                    continue;
+                }
+                polyline.push_back(adj_vtx);
+                extended = true;
+                break;
             }
-            polyline.push_back(adj_vtx);
-            return trace_polyline(polyline);
+            if (!extended)
+                return;
         }
     };
 
@@ -287,7 +299,7 @@ static bool smooth_region_geom_boundary(CGALMesh& mesh, std::vector<std::size_t>
         std::vector<CGAL::SM_Vertex_index> polyline{mesh.source(halfedge), mesh.target(halfedge)};
         trace_polyline(polyline);
         if (polyline.front() != polyline.back()) {
-            std::cerr << "[Error]:  loop polyline but not closed!!!\n";
+            BOOST_LOG_TRIVIAL(error) << "loop polyline but not closed";
         }
         polylines.push_back(std::move(polyline));
     }
@@ -593,7 +605,7 @@ static double ciede2000(const std::array<double, 3>& lab1, const std::array<doub
 
     // Compute T
     double T = 1.0 - 0.17 * std::cos(h_prime_avg - M_PI / 6.0) + 0.24 * std::cos(2.0 * h_prime_avg) + 0.32 * std::cos(3.0 * h_prime_avg + M_PI / 30.0) -
-               0.20 * std::cos(4.0 * h_prime_avg - 3.0 * M_PI / 6.0);
+               0.20 * std::cos(4.0 * h_prime_avg - 63.0 * M_PI / 180.0);
 
     // Compute rotation term R_T = -R_C * sin(2*delta_theta), where delta_theta = 30 * exp(-((h_bar'-275)/25)^2)
     // h_prime_avg is in radians; convert to degrees for delta_theta; 2*delta_theta = 60 * exp(...), convert back to radians for sin
@@ -690,12 +702,18 @@ bool remesh_mesh(TriMesh& bbs_mesh, std::vector<std::size_t>& face_labels, doubl
         return false;
     }
 
-    // Build a KdTree for the input mesh and back up face colors for recovery after remeshing
-    KdTree kd_tree_of_original_mesh(bbs_mesh);
+    // Back up face labels for recovery after remeshing.
     std::vector<std::size_t> face_labels_of_original_mesh(face_labels);
 
     CGALMesh cgal_mesh;
     cgalutils::convert_trimesh_to_cgal(bbs_mesh, cgal_mesh);
+
+    // AABBTreeIndirect references vertices/faces externally, so snapshot the
+    // pre-remesh geometry by moving it out of bbs_mesh (which is overwritten
+    // below with the post-remesh mesh). std::move on std::vector is O(1).
+    TriVertices old_vertices = std::move(bbs_mesh.vertices);
+    TriFaces    old_indices  = std::move(bbs_mesh.indices);
+    auto original_mesh_tree = AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(old_vertices, old_indices);
 
     std::unordered_set<CGAL::SM_Edge_index> feature_edges;
     std::unordered_set<CGAL::SM_Vertex_index> feature_vertices;
@@ -740,7 +758,7 @@ bool remesh_mesh(TriMesh& bbs_mesh, std::vector<std::size_t>& face_labels, doubl
     }
 
 #ifdef DEBUG_FLAG
-    BOOST_LOG_TRIVIAL(debug) << "remesh_mesh: feature_edges.size() = " << feature_edges.size() << ".\n";
+    BOOST_LOG_TRIVIAL(debug) << "feature_edges.size() = " << feature_edges.size() << ".\n";
 
     std::vector<std::vector<CGALKernel::Point_3>> polylines;
     for (auto edge : feature_edges) {
@@ -809,8 +827,11 @@ bool remesh_mesh(TriMesh& bbs_mesh, std::vector<std::size_t>& face_labels, doubl
         for (std::size_t fid = range.begin(); fid < range.end(); ++fid) {
             auto& face = bbs_mesh.indices[fid];
             Vec3f face_centroid = (bbs_mesh.vertices[face[0]] + bbs_mesh.vertices[face[1]] + bbs_mesh.vertices[face[2]]) / 3.0;
-            auto node = kd_tree_of_original_mesh.nearest(face_centroid);
-            face_labels[fid] = face_labels_of_original_mesh[node.face_id];
+            size_t hit_idx = 0;
+            Vec3f  closest;
+            AABBTreeIndirect::squared_distance_to_indexed_triangle_set(
+                old_vertices, old_indices, original_mesh_tree, face_centroid, hit_idx, closest);
+            face_labels[fid] = face_labels_of_original_mesh[hit_idx];
         }
     });
 
@@ -879,13 +900,31 @@ bool is_closed(const TriMesh& bbs_mesh) {
     return CGAL::is_closed(cgal_mesh);
 }
 
-bool smooth_region(TriMesh& tri_mesh, std::vector<std::array<std::size_t, 3>>& face_colors, const SmoothParameters& smooth_parameters) {
+static bool smooth_region_labels(TriMesh& tri_mesh, std::vector<std::size_t>& face_labels, const SmoothParameters& smooth_parameters) {
     CGALMesh mesh;
     cgalutils::convert_trimesh_to_cgal(tri_mesh, mesh);
-    if (mesh.number_of_faces() != face_colors.size()) {
+
+    if (mesh.number_of_faces() != face_labels.size()) {
         BOOST_LOG_TRIVIAL(warning) << "Face count does not match label count";
         return false;
     }
+
+    if (smooth_parameters.smooth_weight >= TOPO_SMOOTH_WEIGHT_THRESHOLD) {
+        // Topological smoothing: reassign face labels.
+        smooth_region_topo_boundary(mesh, face_labels);
+    }
+
+    if (smooth_parameters.smooth_weight > EPSILON) {
+        // Geometric smoothing: smooth polylines and project back onto the original mesh.
+        smooth_region_geom_boundary(mesh, face_labels, smooth_parameters);
+    }
+
+    tri_mesh = cgalutils::cgal_to_trimesh(mesh);
+
+    return true;
+}
+
+bool smooth_region(TriMesh& tri_mesh, std::vector<std::array<std::size_t, 3>>& face_colors, const SmoothParameters& smooth_parameters) {
     // Convert colors to labels
     std::size_t label_next = 0;
     std::vector<std::size_t> face_labels;
@@ -901,13 +940,8 @@ bool smooth_region(TriMesh& tri_mesh, std::vector<std::array<std::size_t, 3>>& f
         face_labels.push_back(map_color_to_label[color]);
     }
 
-    // Topological smoothing: reassign face labels
-    smooth_region_topo_boundary(mesh, face_labels);
-
-    // Geometric smoothing: smooth polylines and project back onto the original mesh
-    smooth_region_geom_boundary(mesh, face_labels, smooth_parameters);
-
-    tri_mesh = cgalutils::cgal_to_trimesh(mesh);
+    if (!smooth_region_labels(tri_mesh, face_labels, smooth_parameters))
+        return false;
 
     // Convert labels back to colors
     for (std::size_t fid = 0; fid < face_labels.size(); ++fid) {
@@ -918,23 +952,7 @@ bool smooth_region(TriMesh& tri_mesh, std::vector<std::array<std::size_t, 3>>& f
 }
 
 bool smooth_region(TriMesh& tri_mesh, std::vector<std::size_t>& face_labels, const SmoothParameters& smooth_parameters) {
-    CGALMesh mesh;
-    cgalutils::convert_trimesh_to_cgal(tri_mesh, mesh);
-
-    if (mesh.number_of_faces() != face_labels.size()) {
-        BOOST_LOG_TRIVIAL(warning) << "Face count does not match label count";
-        return false;
-    }
-
-    // Topological smoothing: reassign face labels
-    smooth_region_topo_boundary(mesh, face_labels);
-
-    // Geometric smoothing: smooth polylines and project back onto the original mesh
-    smooth_region_geom_boundary(mesh, face_labels, smooth_parameters);
-
-    tri_mesh = cgalutils::cgal_to_trimesh(mesh);
-
-    return true;
+    return smooth_region_labels(tri_mesh, face_labels, smooth_parameters);
 }
 
 // Compute the squared Euclidean distance between two colors (RGB vectors)
@@ -999,6 +1017,7 @@ static std::vector<ColorDouble> kmeans_core(const std::vector<ColorDouble>& work
 
         for (std::size_t i = 0; i < k; ++i) {
             if (counts[i] == 0) {
+                if (cancel_cb && cancel_cb()) return centers;
                 double max_min_dist = -1.0;
                 std::size_t best_idx = 0;
                 for (std::size_t p = 0; p < working_colors.size(); ++p) {
@@ -1229,11 +1248,13 @@ std::vector<Color> cluster_adaptive(const std::vector<Color>& colors, const Clus
     auto last = std::unique(unique_colors.begin(), unique_colors.end());
     unique_colors.erase(last, unique_colors.end());
 
-    BOOST_LOG_TRIVIAL(debug) << "cluster_adaptive: colors=" << colors.size()
+    BOOST_LOG_TRIVIAL(debug) << "colors=" << colors.size()
                              << " unique=" << unique_colors.size()
                              << " max_color_distance=" << max_color_distance;
 
-    if (unique_colors.size() <= 1) {
+    if (unique_colors.size() <= ADAPTIVE_CLUSTER_SKIP_UNIQUE_COUNT) {
+        BOOST_LOG_TRIVIAL(debug) << "skip clustering, unique=" << unique_colors.size()
+                                 << " <= " << ADAPTIVE_CLUSTER_SKIP_UNIQUE_COUNT;
         return unique_colors;
     }
 
@@ -1288,7 +1309,7 @@ std::vector<Color> cluster_adaptive(const std::vector<Color>& colors, const Clus
         if (cancel_cb && cancel_cb()) return {};
         double max_radius = calc_max_radius(centers);
 
-        BOOST_LOG_TRIVIAL(debug) << "cluster_adaptive binary search: k=" << mid << " max_radius=" << max_radius;
+        BOOST_LOG_TRIVIAL(debug) << "binary search: k=" << mid << " max_radius=" << max_radius;
 
         if (max_radius <= max_color_distance) {
             best_k = mid;
@@ -1302,11 +1323,11 @@ std::vector<Color> cluster_adaptive(const std::vector<Color>& colors, const Clus
     if (best_k == 0) {
         best_k = std::min<std::size_t>(max_k, unique_colors.size());
         best_centers = kmeans_core(working_colors, best_k, max_iter, working_dist_func, cancel_cb);
-        BOOST_LOG_TRIVIAL(warning) << "cluster_adaptive: binary search found no k satisfying max_radius<="
+        BOOST_LOG_TRIVIAL(warning) << "binary search found no k satisfying max_radius<="
                                    << max_color_distance << ", fallback to k=" << best_k;
     }
 
-    BOOST_LOG_TRIVIAL(debug) << "cluster_adaptive: best_k=" << best_k;
+    BOOST_LOG_TRIVIAL(debug) << "best_k=" << best_k;
 
     // ==========================================
     // 3. Convert centers back to RGB

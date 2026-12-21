@@ -8,26 +8,79 @@
 
 namespace Slic3r { namespace GUI {
 
+struct MountUpdate {
+    int         ams_id   = -1;
+    int         ams_type = -1;
+    std::string slot_id;
+    std::string ams_sn;
+};
+
+struct EjectedSlotSnapshot {
+    std::string spool_id;
+    std::string ams_sn;
+    int         ams_id   = -1;
+    int         ams_type = -1;
+    std::string slot_id;
+};
+
+struct SoftMatchFilamentItem {
+    int         id            = 0;
+    std::string create_type;        // "ams" | "manual"
+    std::string filament_vendor;
+    std::string filament_type;
+    std::string filament_name;
+    std::string filament_id;
+    std::string rfid;
+    std::string color;              // "#RRGGBBAA" 或 "#RRGGBB"
+    int         color_type        = 2;
+    std::vector<std::string> colors;
+    double      net_weight        = 0;
+    double      total_net_weight  = 0;
+    std::string note;
+    std::string tray_id_name;
+    std::string category;
+    bool        in_printer        = false;
+    std::string dev_id;
+    std::string ams_sn;
+    std::string slot_id;
+    int         ams_id            = -1;
+    int         ams_type          = -1;
+    std::string device_name;
+    bool        depleted          = false;
+
+    static SoftMatchFilamentItem from_json(const nlohmann::json& j);
+};
+
+struct SoftMatchPendingCandidate {
+    int                                pending_id = 0;
+    std::vector<SoftMatchFilamentItem> candidates;
+};
+
+struct SoftMatchPendingResponse {
+    std::vector<SoftMatchFilamentItem>     hits;
+    std::vector<SoftMatchPendingCandidate> candidates;
+    bool empty() const { return hits.empty(); }
+
+    static SoftMatchPendingResponse from_json(const nlohmann::json& j);
+};
+
 struct FilamentSpool {
     std::string spool_id;
-    std::string setting_id;
+    std::string filament_id;
     std::string tag_uid;
+    std::string tray_id_name;
 
     std::string brand;
     std::string material_type;
     std::string series;
     std::string color_name;
     std::string color_code;
-    // STUDIO-17977: gradient / multicolor support, mirrors DevAmsTray::cols/ctype.
-    //   color_type: 0 = gradient, 1 = multicolor, 2 = single colour
-    //   invariant : when `colors` is non-empty, color_code == colors.front()
-    //               (write paths are responsible for keeping this in sync).
     std::vector<std::string> colors;
     int                      color_type = 2;
     float                    diameter   = 1.75f;
 
-    float       initial_weight  = 0;
-    float       spool_weight    = 0;
+    double      initial_weight  = 0;
+    double      spool_weight    = 0;
     int         remain_percent  = 100;
     std::string status          = "active"; // "active" | "low" | "empty" | "archived"
 
@@ -38,28 +91,38 @@ struct FilamentSpool {
     std::string bound_dev_id;
     std::string bound_ams_id;
 
+    bool        in_printer  = false;
+    std::string dev_id;
+    std::string ams_sn;
+    int         ams_id      = -1;
+    int         ams_type    = -1;
+    std::string slot_id;
+    std::string device_name;
+
+    int         mount_hold_count = 0;
+
     std::string note;
 
     bool        favorite          = false;
-    float       net_weight        = 0;
+    double      net_weight        = 0;
 
-    // Cloud synchronization marker. Cloud is the source of truth: this flag
-    // is true iff the spool was present in the latest cloud pull.
+
     bool        cloud_synced      = false;
 
     nlohmann::json to_json() const;
+
+    std::string tray_label() const;
+
+    nlohmann::json to_json_with_runtime() const;
     static FilamentSpool from_json(const nlohmann::json& j);
+
+    void normalize_ext_spool_mount();
 
     static bool is_valid_tag_uid(const std::string& tag_uid);
 
-    // STUDIO-18155：整卷净重（克）。
-    // 新规约（STUDIO-17991 后）：spool_weight==0 且 initial_weight==整卷净重；
-    // legacy 数据仍以 initial_weight=毛重 + spool_weight=料盘重 形式存在，
-    // 减法兜底回收"整卷净重"。返回 <= 0 表示该 spool **缺整卷净重**，
-    // AMS 自动同步路径会按 design Q7 决策整条冻结。
-    float effective_total_net_weight() const
+    double effective_total_net_weight() const
     {
-        return (spool_weight > 0.f && initial_weight > spool_weight)
+        return (spool_weight > 0.0 && initial_weight > spool_weight)
             ? (initial_weight - spool_weight)
             : initial_weight;
     }
@@ -75,38 +138,19 @@ public:
 
     std::string add_spool(const FilamentSpool& spool);
     void update_spool(const FilamentSpool& spool);
-    // STUDIO-18155：AMS 自动同步专用入口。仅当"sync 关心字段"
-    //   (net_weight / remain_percent / status / bound_dev_id / bound_ams_id)
-    // 实际发生变化时才写入；返回 true 表示有变化、应入云端 push 列表。
-    //
-    // 为防御 sync 路径污染 identity 字段（设计 Q5 + STUDIO-18117 教训），
-    // 该方法**强制**用 store 既有 spool 的 identity 字段（spool_id / tag_uid /
-    // color_code / colors / color_type / setting_id / entry_method / created_at / cloud_synced）
-    // 覆盖输入 sp 中的对应字段，再做比较与写入。即便 sync 误塞 identity，
-    // store 也不会被改写。
-    //
-    // spool_id 在 store 中不存在（极端竞态）→ log warn + 返回 false，
-    // 不退化为 add_spool。
     bool update_spool_if_changed(const FilamentSpool& sp);
-    // Selectively merge user-editable fields from `patch` into the existing
-    // spool without touching system-managed metadata (spool_id / tag_uid /
-    // entry_method / created_at / bound_* / cloud_synced). Returns true if an
-    // existing spool was updated.
     bool apply_patch(const std::string& spool_id, const nlohmann::json& patch);
     void remove_spool(const std::string& spool_id);
     const FilamentSpool* get_spool(const std::string& spool_id) const;
 
-    // Flip the cloud_synced flag without rewriting other fields.
-    // Returns true if the flag actually changed (used by callers to decide
-    // whether to re-save and re-publish the list).
     bool mark_synced(const std::string& spool_id, bool synced);
 
     const FilamentSpool* find_by_tag_uid(const std::string& tag_uid) const;
-    const FilamentSpool* find_by_setting_and_color(
-        const std::string& setting_id, const std::string& color) const;
 
-    // STUDIO-18155：返回所有 spool 的 id 拷贝（不暴露内部 map），调用方可
-    // 配合 get_spool 遍历做 push_all_now / 全量同步等批量操作。
+    const FilamentSpool* find_by_slot(const std::string& dev_id,
+                                      const std::string& ams_id,
+                                      const std::string& slot_id) const;
+
     std::vector<std::string> all_spool_ids() const;
 
     bool is_dirty() const { return m_dirty; }
@@ -114,6 +158,20 @@ public:
     void clear_dirty()    { m_dirty = false; }
 
     nlohmann::json spools_to_json() const;
+
+    bool force_mount_spool(const std::string& spool_id,
+                           const std::string& dev_id,
+                           const std::string& dev_name,
+                           int                ams_id,
+                           int                ams_type,
+                           const std::string& slot_id,
+                           const std::string& ams_sn);
+
+    bool apply_mount_diff(const std::string& dev_id,
+                          const std::string& dev_name,
+                          const std::map<std::string, MountUpdate>& present_now,
+                          std::vector<std::string>* out_changed_ids = nullptr,
+                          std::vector<EjectedSlotSnapshot>* out_ejected = nullptr);
 
 private:
     std::string get_storage_path() const;

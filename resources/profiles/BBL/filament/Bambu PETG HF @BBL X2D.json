@@ -30,6 +30,8 @@
         "10",
         "10",
         "10",
+        "10",
+        "10",
         "10"
     ],
     "filament_extruder_compatibility": [
@@ -39,15 +41,21 @@
         "0.95",
         "0.95",
         "0.95",
+        "0.95",
+        "0.95",
         "0.95"
     ],
     "filament_max_volumetric_speed": [
         "21",
         "35",
+        "35",
+        "21",
         "21",
         "21"
     ],
     "filament_ramming_travel_time": [
+        "0",
+        "0",
         "0",
         "0",
         "0",
@@ -57,9 +65,13 @@
         "10",
         "10",
         "10",
+        "10",
+        "10",
         "10"
     ],
     "filament_retraction_length": [
+        "0.4",
+        "nil",
         "0.4",
         "nil",
         "nil",
@@ -75,19 +87,25 @@
         "1",
         "nil",
         "1",
-        "nil"
+        "1",
+        "nil",
+        "1"
     ],
     "filament_wipe_distance": [
         "1",
         "nil",
         "1",
-        "nil"
+        "1",
+        "nil",
+        "1"
     ],
     "filament_z_hop_types": [
         "Spiral Lift",
         "nil",
         "Spiral Lift",
-        "nil"
+        "Spiral Lift",
+        "nil",
+        "Spiral Lift"
     ],
     "first_x_layer_fan_speed": [
         "40"
@@ -105,15 +123,19 @@
         "0.09"
     ],
     "include": [
-        "fdm_filament_template_direct_bowden"
+        "fdm_filament_template_direct_bowden_e3d"
     ],
     "nozzle_temperature": [
+        "245",
+        "245",
         "245",
         "245",
         "245",
         "245"
     ],
     "nozzle_temperature_initial_layer": [
+        "230",
+        "230",
         "230",
         "230",
         "230",
@@ -125,6 +147,8 @@
     "retraction_distances_when_ec": [
         "3",
         "3",
+        "3",
+        "4",
         "4",
         "4"
     ],
@@ -135,11 +159,18 @@
         "20",
         "20",
         "20",
+        "20",
+        "20",
         "20"
     ],
+    "supertack_plate_temp": [
+        "60"
+    ],
+    "supertack_plate_temp_initial_layer": [
+        "60"
+    ],
     "compatible_printers": [
-        "Bambu Lab X2D 0.6 nozzle",
-        "Bambu Lab X2D 0.8 nozzle"
+        "Bambu Lab X2D 0.6 nozzle"
     ],
     "filament_start_gcode": [
         "; filament start gcode\n"

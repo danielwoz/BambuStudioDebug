@@ -29,6 +29,7 @@ enum class prePrintInfoStyle : int
     BtnConfirmNotShowAgain = 0x004,
     BtnInstallFanF000 = 0x008,
     BtnJumpToUpgrade = 0x010,
+    BtnSwitchNozzleBlobAuto = 0x020,
 };
 
 inline constexpr prePrintInfoStyle operator|(prePrintInfoStyle a, prePrintInfoStyle b) noexcept
@@ -98,6 +99,7 @@ enum PrintDialogStatus : unsigned int {
     PrintStatusFirmwareNotSupportTpuAtLeft,
     PrintStatusModeNotFDM,
     PrintStatusInSystemPrinting,
+    PrintStatusInColdPull,
     PrintStatusInPrinting,
     PrintStatusNozzleMatchInvalid,
     PrintStatusNozzleNoMatchedHotends,
@@ -112,9 +114,17 @@ enum PrintDialogStatus : unsigned int {
     PrintStatusNeedForceUpgrading,
     PrintStatusNeedConsistencyUpgrading,
     PrintStatusNotSupportedPrintAll,
+    PrintStatusNotSupportedMultiNozzleDiameterFromSdcard,
     PrintStatusBlankPlate,
+    PrintStatusSliceResultInvalid,
     PrintStatusUnsupportedPrinter,
     PrintStatusRackReading,
+    PrintStatusRackMoving,
+    PrintStatusNoAvailableHotend,
+    PrintStatusHotendLost,
+    PrintStatusCutterLost,
+    PrintStatusPenLost,
+    PrintStatusNoneHotendDockingCali,
     PrintStatusRackNozzleMappingWaiting,
     PrintStatusRackNozzleMappingError,
     PrintStatusInvalidMapping,
@@ -149,12 +159,14 @@ enum PrintDialogStatus : unsigned int {
     PrintStatusRackNozzleMappingWarning,
     PrintStatusFilaSwitcherSlicingNotMatch,
     PrintStatusNozzleHRCMismatch,
+    PrintStatusBigFlushWarning,
     PrintStatusPrinterWarningEnd,
 
     // Warnings for filament
     PrintStatusFilamentWarningBegin,
     PrintStatusWarningKvalueNotUsed,
     PrintStatusHasFilamentInBlackListWarning,
+    PrintStatusHasFilamentInBlackListCriticalWarning,
     PrintStatusFilamentWarningHighChamberTemp,
     PrintStatusFilamentWarningHighChamberTempCloseDoor,
     PrintStatusFilamentWarningHighChamberTempSoft,
@@ -162,6 +174,16 @@ enum PrintDialogStatus : unsigned int {
     PrintStatusFilamentWarningRemainNotEnough,
     PrintStatusFilamentCrossExtruderWarning,
     PrintStatusTPUUnsupportCaliOn,
+    PrintStatusTPUUnsuggestCali,
+    PrintStatusPrintTimeEstimateWarning,
+    PrintStatusSmartNozzleBlobNeedAuto,
+    PrintStatusFilamentSuspectEngagementWarning,
+    PrintStatusExtSpoolNotLoadedWarning,
+    PrintStatusAmsSlotNotLoadedWarning,
+    PrintStatusRackAmsNeedManualUnloadWarning,
+    PrintStatusRackAmsMixExtAmsWarning,
+    PrintStatusFilamentWarningHotendLowTempResidue,
+    PrintStatusTpuSlipOnToolChangeWarning,
     PrintStatusFilamentWarningEnd,
 
     PrintStatusWarningEnd,//->end error<-
@@ -192,7 +214,7 @@ public:
 public:
     void clear();
     /*auto merge*/
-    void add(PrintDialogStatus state, wxString msg, wxString tip, const wxString& wiki_url, prePrintInfoStyle style);
+    void add(PrintDialogStatus state, wxString msg, wxString tip, const wxString& wiki_url, prePrintInfoStyle style, const wxString& link_label = wxEmptyString);
     void add_with_link(PrintDialogStatus state, wxString msg, wxString link_label, std::function<void()> callback, prePrintInfoStyle style);
     static ::std::string get_print_status_info(PrintDialogStatus status);
 

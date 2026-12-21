@@ -124,6 +124,12 @@ struct ExPolygonsWithId
 
     // flag whether expolygons are fully healed(without duplication)
     bool is_healed = true;
+
+    // Color of the SVG path this shape came from, packed the way NanoSVG stores it
+    // (0xAABBGGRR). Zero means the path carried no plain color - it was a gradient,
+    // or the shape did not come from an SVG at all - and the shape is uncolored.
+    // Not serialized: it is derived from the SVG on import.
+    unsigned color = 0;
 };
 using ExPolygonsWithIds = std::vector<ExPolygonsWithId>;
 
@@ -192,6 +198,10 @@ struct EmbossShape
     std::vector<float>     text_absolute_cursors;
     std::vector<Vec2f>     text_align_offsets;
     std::pair<int, int>    align_type;
+    // [mm] distance between base lines of neighbour text lines
+    float line_height = 0.f;
+    // [mm] base line offset of the first text line against single line text (vertical align of whole text)
+    float first_line_offset_y = 0.f;
     // undo / redo stack recovery
     template<class Archive> void save(Archive &ar) const
     {

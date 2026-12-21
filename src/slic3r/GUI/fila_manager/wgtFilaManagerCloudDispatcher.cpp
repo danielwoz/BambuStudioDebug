@@ -5,16 +5,23 @@
 #include "wgtFilaManagerStore.h"
 
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/DeviceManager.hpp"
+#include "slic3r/GUI/DeviceCore/DevManager.h"
 #include "slic3r/Utils/NetworkAgent.hpp"
 
 #include <wx/app.h>
-#include <boost/log/trivial.hpp>
 
+#include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <cmath>
 #include <ctime>
 #include <iomanip>
 #include <sstream>
 #include <memory>
+#include <set>
+#include <thread>
+#include "libslic3r/Log.hpp"
 
 namespace Slic3r { namespace GUI {
 
@@ -107,13 +114,23 @@ void wgtFilaManagerCloudDispatcher::enqueue_push_create(const FilamentSpool& spo
 {
     wxGetApp().emit_fila_debug_log("data", "info", "Dispatcher enqueue push_create",
                                    "A create push operation was queued",
-                                   {{"setting_id", spool.setting_id}});
+                                   {{"setting_id", spool.filament_id}});
     m_queue.push_back([this, spool]() { run_push_create_op(spool); });
     schedule_next();
 }
 
+void wgtFilaManagerCloudDispatcher::enqueue_create_and_bind(const FilamentSpool& spool, const SlotBindTarget& target)
+{
+    BOOST_LOG_TRIVIAL(info) << "[CloudDispatcher] enqueue create_and_bind " << KV(log_key::dev_id, target.dev_id) << " "
+                            << KV(log_key::ams_id, target.ams_id) << KV(log_key::slot_id, target.slot_id)
+                            << KV(log_key::filament_id, spool.filament_id);
+    m_queue.push_back([this, spool, target]() { run_create_and_bind_op(spool, target); });
+    schedule_next();
+}
+
 void wgtFilaManagerCloudDispatcher::enqueue_push_update(const std::string& spool_id,
-                                                        const nlohmann::json& local_patch)
+                                                        const nlohmann::json& local_patch,
+                                                        std::function<void()> on_cloud_ok)
 {
     if (spool_id.empty()) return;
     wxGetApp().emit_fila_debug_log("data", "info", "Dispatcher enqueue push_update",
@@ -122,8 +139,8 @@ void wgtFilaManagerCloudDispatcher::enqueue_push_update(const std::string& spool
                                     {"patch_keys", local_patch.is_object() ?
                                         static_cast<int>(local_patch.size()) : 0}});
     nlohmann::json patch_copy = local_patch.is_object() ? local_patch : nlohmann::json::object();
-    m_queue.push_back([this, spool_id, patch_copy]() {
-        run_push_update_op(spool_id, patch_copy);
+    m_queue.push_back([this, spool_id, patch_copy, on_cloud_ok]() {
+        run_push_update_op(spool_id, patch_copy, on_cloud_ok);
     });
     schedule_next();
 }
@@ -201,6 +218,17 @@ void wgtFilaManagerCloudDispatcher::run_pull_op()
         return;
     }
 
+    do_pull([this](bool) { on_op_done(); });
+}
+
+void wgtFilaManagerCloudDispatcher::do_pull(std::function<void(bool ok)> done)
+{
+    if (!m_sync || !is_user_logged_in()) {
+        BOOST_LOG_TRIVIAL(warning) << "[CloudDispatcher] pull skipped: sync unavailable or not logged in";
+        done(false);
+        return;
+    }
+
     m_pulling = true;
     BOOST_LOG_TRIVIAL(info) << "[CloudDispatcher] pull started";
     wxGetApp().emit_fila_debug_log("data", "info", "Dispatcher pull started",
@@ -216,17 +244,33 @@ void wgtFilaManagerCloudDispatcher::run_pull_op()
     m_sync->pull_from_cloud();
 
     // pull_from_cloud completes asynchronously and is not observable here;
-    // poll on the sync object's is_syncing() via CallAfter loop.  Simpler:
-    // mark pulling complete after a short settle delay and publish pull_done.
-    // NOTE: this is a best-effort; CloudSync schedules CallAfter internally,
-    // so we wait until is_syncing() returns false on the UI thread.
+    // poll on the sync object's is_syncing() via a delayed re-post loop. A
+    // zero-delay self-reposting CallAfter would keep the macOS CFRunLoop
+    // saturated for the whole network round-trip and starve WKWebView
+    // rendering (white-screen / jank on the Filament Manager tab). Instead a
+    // throwaway worker just sleeps ~80ms and re-posts the check to the UI
+    // thread, letting the run loop go idle in between. The worker never reads
+    // m_syncing (touched only on the UI thread inside `check`), so this stays
+    // race-free; the dispatcher is single-slot so at most one worker is live.
+    auto poll_count = std::make_shared<int>(0);
+    auto poll_start = std::make_shared<std::chrono::steady_clock::time_point>(
+        std::chrono::steady_clock::now());
     auto check = std::make_shared<std::function<void()>>();
-    *check = [this, check, before_sz]() {
+    *check = [this, check, before_sz, poll_count, poll_start, done]() {
         if (m_sync && m_sync->is_syncing()) {
-            wxTheApp->CallAfter(*check);
+            ++(*poll_count);
+            std::thread([check]() {
+                std::this_thread::sleep_for(std::chrono::milliseconds(80));
+                wxTheApp->CallAfter(*check);
+            }).detach();
             return;
         }
-        if (m_sync && m_sync->last_pull_succeeded()) {
+        const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - *poll_start).count();
+        BOOST_LOG_TRIVIAL(info) << "[CloudDispatcher] pull poll finished: polls=" << *poll_count
+                                << " elapsed_ms=" << elapsed_ms;
+        const bool ok = m_sync && m_sync->last_pull_succeeded();
+        if (ok) {
             update_last_synced_now();
             auto* store_after = wxGetApp().fila_manager_store();
             size_t after_sz = store_after ? store_after->spools_to_json().size() : 0;
@@ -247,12 +291,18 @@ void wgtFilaManagerCloudDispatcher::run_pull_op()
                                            {{"code", m_sync->last_pull_error_code()},
                                             {"error", m_sync->last_pull_error_message()}});
         }
-        on_op_done();
+        m_pulling = false;
+        done(ok);
     };
     wxTheApp->CallAfter(*check);
 }
 
 void wgtFilaManagerCloudDispatcher::run_push_create_op(const FilamentSpool& spool)
+{
+    do_create(spool, [this](bool) { on_op_done(); });
+}
+
+void wgtFilaManagerCloudDispatcher::do_create(const FilamentSpool& spool, std::function<void(bool ok)> done)
 {
     if (!m_sync || !is_user_logged_in()) {
         if (m_sync && !is_user_logged_in()) {
@@ -260,19 +310,19 @@ void wgtFilaManagerCloudDispatcher::run_push_create_op(const FilamentSpool& spoo
                                            "User not logged in — no cloud HTTP",
                                            {{"op", "create"}});
         }
-        on_op_done();
+        done(false);
         return;
     }
     BOOST_LOG_TRIVIAL(info) << "[CloudDispatcher] push_create";
     wxGetApp().emit_fila_debug_log("data", "info", "Dispatcher push_create started",
                                    "Queued create push started running",
-                                   {{"setting_id", spool.setting_id}});
-    if (!m_client) { on_op_done(); return; }
+                                   {{"setting_id", spool.filament_id}});
+    if (!m_client) { done(false); return; }
 
     nlohmann::json body = wgtFilaManagerCloudSync::spool_to_cloud_json(spool);
     m_client->create_spool(body,
-        [this, spool](const nlohmann::json& resp) {
-            wxTheApp->CallAfter([this, spool, resp]() {
+        [this, spool, done](const nlohmann::json& resp) {
+            wxTheApp->CallAfter([this, spool, resp, done]() {
                 const std::string spool_id = cloud_spool_id_from_response(resp);
                 BOOST_LOG_TRIVIAL(info) << "[CloudDispatcher] push_create ok " << spool_id;
                 if (!spool_id.empty()) {
@@ -281,7 +331,6 @@ void wgtFilaManagerCloudDispatcher::run_push_create_op(const FilamentSpool& spoo
                         local.spool_id = spool_id;
                         local.cloud_synced = true;
                         store->add_spool(local);
-                        store->save();
                     }
                 }
                 update_last_synced_now();
@@ -289,23 +338,109 @@ void wgtFilaManagerCloudDispatcher::run_push_create_op(const FilamentSpool& spoo
                                                "Queued create push completed successfully",
                                                {{"spool_id", spool_id}});
                 if (m_on_push_done) m_on_push_done(spool_id, "create");
-                on_op_done();
+                done(true);
             });
         },
-        [this](int code, const std::string& err) {
-            wxTheApp->CallAfter([this, code, err]() {
+        [this, done](int code, const std::string& err) {
+            wxTheApp->CallAfter([this, code, err, done]() {
                 record_error(code, err);
                 wxGetApp().emit_fila_debug_log("data", "error", "Dispatcher push_create failed",
                                                "Queued create push failed",
                                                {{"code", code}, {"error", err}});
                 if (m_on_push_failed) m_on_push_failed(std::string(), "create", code, err);
-                on_op_done();
+                done(false);
             });
         });
 }
 
+void wgtFilaManagerCloudDispatcher::run_create_and_bind_op(const FilamentSpool& spool, const SlotBindTarget& target)
+{
+    do_pull([this, spool, target](bool before_ok) {
+        std::vector<std::string> before_ids;
+        if (before_ok) {
+            if (auto* store = wxGetApp().fila_manager_store())
+                before_ids = store->all_spool_ids();
+        }
+
+        do_create(spool, [this, spool, target, before_ok, before_ids](bool created) {
+            if (!created) {
+                BOOST_LOG_TRIVIAL(warning) << "[CloudDispatcher] create_and_bind: create failed, skip bind";
+                on_op_done();
+                return;
+            }
+
+            do_pull([this, spool, target, before_ok, before_ids](bool after_ok) {
+                if (before_ok && after_ok) {
+                    bind_created_spool(spool, target, before_ids);
+                } else {
+                    BOOST_LOG_TRIVIAL(warning) << "[CloudDispatcher] create_and_bind: created but cannot locate, skip bind"
+                                               << " before_ok=" << before_ok << " after_ok=" << after_ok;
+                }
+                on_op_done();
+            });
+        });
+    });
+}
+
+void wgtFilaManagerCloudDispatcher::bind_created_spool(const FilamentSpool&            spool,
+                                                       const SlotBindTarget&           target,
+                                                       const std::vector<std::string>& before_ids)
+{
+    auto* store = wxGetApp().fila_manager_store();
+    if (!store || !m_sync) return;
+
+    const nlohmann::json body           = wgtFilaManagerCloudSync::spool_to_cloud_json(spool);
+    const std::string    expected_fila  = body.value("filamentId", std::string());
+    const int64_t        expected_net   = body.value("netWeight", int64_t(0));
+    const int64_t        expected_total = body.value("totalNetWeight", int64_t(0));
+    const std::string    expected_color = body.value("color", std::string());
+    std::string          expected_color0 = expected_color;
+    if (body.contains("colors") && body["colors"].is_array() && !body["colors"].empty() && body["colors"][0].is_string())
+        expected_color0 = body["colors"][0].get<std::string>();
+
+    const auto same_color = [](const std::string& a, const std::string& b) {
+        return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+                   return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
+               });
+    };
+
+    const std::set<std::string> before(before_ids.begin(), before_ids.end());
+    std::vector<std::string>    candidates;
+    for (const auto& id : store->all_spool_ids()) {
+        if (before.count(id) > 0) continue;
+        const FilamentSpool* sp = store->get_spool(id);
+        if (!sp || sp->in_printer) continue;
+        if (sp->filament_id != expected_fila) continue;
+        if (!same_color(sp->color_code, expected_color) && !same_color(sp->color_code, expected_color0)) continue;
+        if (std::llround(sp->net_weight) != expected_net) continue;
+        if (std::llround(sp->effective_total_net_weight()) != expected_total) continue;
+        candidates.push_back(id);
+    }
+
+    if (candidates.size() != 1) {
+        BOOST_LOG_TRIVIAL(warning) << "[CloudDispatcher] create_and_bind: skip bind, candidates=" << candidates.size() << " "
+                                   << KV(log_key::filament_id, expected_fila);
+        return;
+    }
+
+    const std::string& new_id = candidates.front();
+    if (!store->force_mount_spool(new_id, target.dev_id, target.dev_name, target.ams_id, target.ams_type, target.slot_id,
+                                  target.ams_sn)) {
+        BOOST_LOG_TRIVIAL(warning) << "[CloudDispatcher] create_and_bind: mount failed spool_id=" << new_id;
+        return;
+    }
+    store->set_dirty();
+    m_sync->sync_slot_bindings_to_cloud(target.dev_id, {new_id}, /*is_bind=*/true);
+
+    BOOST_LOG_TRIVIAL(info) << "[CloudDispatcher] create_and_bind: bound spool_id=" << new_id << " "
+                            << KV(log_key::dev_id, target.dev_id) << " " << KV(log_key::ams_id, target.ams_id)
+                            << KV(log_key::slot_id, target.slot_id);
+    if (m_on_push_done) m_on_push_done(new_id, "update");
+}
+
 void wgtFilaManagerCloudDispatcher::run_push_update_op(const std::string& spool_id,
-                                                       const nlohmann::json& local_patch)
+                                                       const nlohmann::json& local_patch,
+                                                       std::function<void()> on_cloud_ok)
 {
     if (!m_sync || !is_user_logged_in()) {
         if (m_sync && !is_user_logged_in()) {
@@ -333,51 +468,50 @@ void wgtFilaManagerCloudDispatcher::run_push_update_op(const std::string& spool_
         // patch 里没有任何云端认识的字段（比如用户只改了 favorite 这种仅本地字段）
         // — 不打扰云端，直接把本条标记已同步即可。
         BOOST_LOG_TRIVIAL(info) << "[CloudDispatcher] push_update skipped (empty cloud patch) " << spool_id;
-        if (store->mark_synced(spool_id, true)) store->save();
+        store->mark_synced(spool_id, true);
         update_last_synced_now();
         if (m_on_push_done) m_on_push_done(spool_id, "update");
+        if (on_cloud_ok) on_cloud_ok();
         on_op_done();
         return;
     }
 
     m_client->update_spool(spool_id, body,
-        [this, spool_id, local_patch](const nlohmann::json& /*resp*/) {
-            wxTheApp->CallAfter([this, spool_id, local_patch]() {
+        [this, spool_id, local_patch, on_cloud_ok](const nlohmann::json& /*resp*/) {
+            wxTheApp->CallAfter([this, spool_id, local_patch, on_cloud_ok]() {
                 BOOST_LOG_TRIVIAL(info) << "[CloudDispatcher] push_update ok " << spool_id;
                 if (auto* store = wxGetApp().fila_manager_store()) {
                     store->apply_patch(spool_id, local_patch);
-                    if (store->mark_synced(spool_id, true))
-                        store->save();
-                    else
-                        store->save();
+                    store->mark_synced(spool_id, true);
                 }
                 update_last_synced_now();
                 wxGetApp().emit_fila_debug_log("data", "info", "Dispatcher push_update finished",
                                                "Queued update push completed successfully",
                                                {{"spool_id", spool_id}});
                 if (m_on_push_done) m_on_push_done(spool_id, "update");
+                if (on_cloud_ok) on_cloud_ok();
                 on_op_done();
             });
         },
-        [this, spool_id, create_body](int code, const std::string& err) {
+        [this, spool_id, create_body, on_cloud_ok](int code, const std::string& err) {
             if (code == 404) {
                 // Fallback to create for the common "cloud has no record of
                 // this local spool yet" case (e.g. the local row was created
                 // while offline and the first update is effectively a create).
                 BOOST_LOG_TRIVIAL(info) << "[CloudDispatcher] push_update 404, fallback create " << spool_id;
                 m_client->create_spool(create_body,
-                    [this, spool_id](const nlohmann::json&) {
-                        wxTheApp->CallAfter([this, spool_id]() {
+                    [this, spool_id, on_cloud_ok](const nlohmann::json&) {
+                        wxTheApp->CallAfter([this, spool_id, on_cloud_ok]() {
                             BOOST_LOG_TRIVIAL(info) << "[CloudDispatcher] push_update fallback create ok " << spool_id;
                             if (auto* store = wxGetApp().fila_manager_store()) {
-                                if (store->mark_synced(spool_id, true))
-                                    store->save();
+                                store->mark_synced(spool_id, true);
                             }
                             update_last_synced_now();
                             wxGetApp().emit_fila_debug_log("data", "info", "Dispatcher push_update fallback create finished",
                                                            "Update push fell back to create and completed successfully",
                                                            {{"spool_id", spool_id}});
                             if (m_on_push_done) m_on_push_done(spool_id, "update");
+                            if (on_cloud_ok) on_cloud_ok();
                             on_op_done();
                         });
                     },
@@ -430,9 +564,9 @@ void wgtFilaManagerCloudDispatcher::run_push_delete_op(const std::vector<std::st
             wxTheApp->CallAfter([this, spool_ids]() {
                 BOOST_LOG_TRIVIAL(info) << "[CloudDispatcher] push_delete ok";
                 if (auto* store = wxGetApp().fila_manager_store()) {
-                    for (const auto& spool_id : spool_ids)
+                    for (const auto& spool_id : spool_ids) {
                         store->remove_spool(spool_id);
-                    store->save();
+                    }
                 }
                 update_last_synced_now();
                 wxGetApp().emit_fila_debug_log("data", "info", "Dispatcher push_delete finished",
@@ -450,6 +584,54 @@ void wgtFilaManagerCloudDispatcher::run_push_delete_op(const std::vector<std::st
                                                "Queued delete push failed",
                                                {{"spool_id", rep}, {"code", code}, {"error", err}});
                 if (m_on_push_failed) m_on_push_failed(rep, "delete", code, err);
+                on_op_done();
+            });
+        });
+}
+
+void wgtFilaManagerCloudDispatcher::enqueue_sync_ams(
+    BBL::AmsSyncParams params, std::function<void()> on_cloud_ok)
+{
+    wxGetApp().emit_fila_debug_log("data", "info", "Dispatcher enqueue sync_ams",
+                                   "An AMS sync operation was queued",
+                                   {{"item_count", static_cast<int>(params.items.size())}});
+    m_queue.push_back([this, p = std::move(params), on_cloud_ok]() mutable {
+        run_sync_ams_op(std::move(p), on_cloud_ok);
+    });
+    schedule_next();
+}
+
+void wgtFilaManagerCloudDispatcher::run_sync_ams_op(
+    BBL::AmsSyncParams params, std::function<void()> on_cloud_ok)
+{
+    if (!m_sync || !is_user_logged_in() || !m_client) {
+        on_op_done();
+        return;
+    }
+    BOOST_LOG_TRIVIAL(info) << "[CloudDispatcher] sync_ams (" << params.items.size() << ")";
+    wxGetApp().emit_fila_debug_log("data", "info", "Dispatcher sync_ams started",
+                                   "Queued AMS sync started running",
+                                   {{"item_count", static_cast<int>(params.items.size())}});
+
+    m_client->sync_ams(std::move(params),
+        [this, on_cloud_ok](const nlohmann::json& /*resp*/) {
+            wxTheApp->CallAfter([this, on_cloud_ok]() {
+                BOOST_LOG_TRIVIAL(info) << "[CloudDispatcher] sync_ams ok";
+                update_last_synced_now();
+                wxGetApp().emit_fila_debug_log("data", "info", "Dispatcher sync_ams finished",
+                                               "Queued AMS sync completed successfully", {});
+                if (m_on_push_done) m_on_push_done(std::string(), "sync_ams");
+                if (on_cloud_ok) on_cloud_ok();
+                on_op_done();
+            });
+        },
+        [this](int code, const std::string& err) {
+            wxTheApp->CallAfter([this, code, err]() {
+                record_error(code, err);
+                wxGetApp().emit_fila_debug_log("data", "error", "Dispatcher sync_ams failed",
+                                               "Queued AMS sync failed",
+                                               {{"code", code}, {"error", err}});
+                if (m_on_push_failed) m_on_push_failed(std::string(), "sync_ams", code, err);
                 on_op_done();
             });
         });
