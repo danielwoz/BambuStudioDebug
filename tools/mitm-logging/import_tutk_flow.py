@@ -13,7 +13,7 @@ replaced with fixed placeholders; the printer IP becomes 192.168.1.2 and public
 addresses become TEST-NET (203.0.113.x). The output is a pure log of the wire
 shape and carries no live values.
 
-    import_tutk_flow.py socklog.txt -o flow.json [--model h2s] [--version 02.07.00.50]
+    import_tutk_flow.py socklog.txt -o flow.json [--model h2s] [--version 02.09.02.50] [--slicer-version 02.09.02.65]
 """
 import argparse
 import ipaddress
@@ -109,7 +109,7 @@ def _anon_fields(kind, info, anon):
     return f
 
 
-def build_fixture(datagrams, model, version):
+def build_fixture(datagrams, model, version, slicer_version="02.09.02.65"):
     anon = Anonymizer()
     # Identify the printer: the private-LAN peer of the DTLS session port.
     for _ts, call, _fd, peer, raw in datagrams:
@@ -219,7 +219,7 @@ def build_fixture(datagrams, model, version):
         "meta": {
             "os": "linux",
             "network_plugin_version": version,
-            "slicer_client_version": "02.07.00.55",
+            "slicer_client_version": slicer_version,
             "channel": "lan",
             "printer_model": model,
             "flow": "tutk_camera",
@@ -287,8 +287,10 @@ def main(argv=None):
     ap.add_argument("capture", help="socklog.txt or .pcap of a genuine TUTK session")
     ap.add_argument("-o", "--out", required=True, help="output flow.json path")
     ap.add_argument("--model", default="h2s", help="printer model (default h2s)")
-    ap.add_argument("--version", default="02.07.00.50",
-                    help="network_plugin_version (default 02.07.00.50)")
+    ap.add_argument("--version", default="02.09.02.50",
+                    help="network_plugin_version (default 02.09.02.50)")
+    ap.add_argument("--slicer-version", dest="slicer_version", default="02.09.02.65",
+                    help="slicer_client_version (default 02.09.02.65)")
     args = ap.parse_args(argv)
 
     if args.capture.endswith(".pcap") or args.capture.endswith(".pcapng"):
@@ -300,7 +302,7 @@ def main(argv=None):
         print("no TUTK datagrams found in %s" % args.capture, file=sys.stderr)
         return 1
 
-    fixture = build_fixture(datagrams, args.model, args.version)
+    fixture = build_fixture(datagrams, args.model, args.version, args.slicer_version)
     with open(args.out, "w") as fh:
         json.dump(fixture, fh, indent=2)
         fh.write("\n")

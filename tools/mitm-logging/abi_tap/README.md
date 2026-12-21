@@ -54,9 +54,10 @@ Everything else passes straight through untouched.
 
 `PrintParams`, `OnMessageFn`, and the other `std::function` callbacks are passed
 **by value** (=> hidden-pointer ABI); the wrappers share the exact struct/callback
-layout from `bambu_abi.hpp` (mirrored from the OBN abi_snapshot for the plugin's
-version). **Version-match `bambu_abi.hpp` to the plugin ABI** before tapping a
-different version whose `PrintParams` changed.
+layout from `bambu_abi.hpp`, currently mirrored for BambuStudio `v02.09.02.65`
+/ plugin `02.09.02.50` (including `PrintParams::slicer_uid`/`queue_plate_id` and
+the `bind` `dev_model` argument). **Version-match `bambu_abi.hpp` to the plugin
+ABI** before tapping a different version whose `PrintParams` changed.
 
 ## Secrets
 
@@ -94,7 +95,7 @@ it registers a callback via `set_on_message_fn` through the tap, has the stub
 "push" a report, and asserts the tap logged a `"dir":"report"` record **and** the
 host callback fired with the report verbatim. Part B loads the real VMProtect'd
 plugin (if present at
-`~/.cache/bambu_extract_d/plugins/02.07.01.51/libbambu_networking.so`) and calls
+`~/.cache/bambu_extract_d/plugins/02.09.02.50/libbambu_networking.so`) and calls
 `get_version` through the tap to prove interposition works against the actual
 module.
 
@@ -141,8 +142,9 @@ fixture that passes the OBN harness (`WIRE-COMPLIANCE OK`).
 To capture a genuine **print** with Studio constructing the real `PrintParams`,
 Studio must load the *genuine* plugin, which its gate only accepts when
 `get_version.substr(0,8) == SLIC3R_VERSION.substr(0,8)`. So the genuine plugin
-must match the Studio version (local genuine plugins: `02.07.00.50`,
-`02.07.01.51`). A prebuilt Studio at a different version (e.g. `02.06.01.55`)
+must match the Studio version (e.g. `02.09.02.50` for Studio `02.09.02.65`;
+older local genuine plugins: `02.07.00.50`, `02.07.01.51`). A prebuilt Studio at
+a different version (e.g. `02.06.01.55`)
 shows *"Please install the network plugin"* and cannot LAN-print until a
 version-matched genuine plugin is installed/downloaded.
 

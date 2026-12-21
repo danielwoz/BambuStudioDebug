@@ -29,8 +29,9 @@ Grafted from these real release tags (verified present in the repo):
 | `v02.07.01.62` | `debug-02.07.01.62` | `mitm/02.07.01.62` |
 | `v02.08.00.50` | `debug-02.08.00.50` | `mitm/02.08.00.50` |
 | `v02.08.01.55` | `debug-02.08.01.55` | `mitm/02.08.01.55` |
+| `v02.09.02.65` | `debug-02.09.02.65` | `mitm/02.09.02.65` |
 
-All 12 tags exist verbatim in the repository; none required remapping.
+All 13 tags exist verbatim in the repository; none required remapping.
 
 ## How the releases are cut
 
@@ -45,7 +46,7 @@ shim, packages the tools + docs, and publishes the prerelease with a
 tools/mitm-logging/backport_mitm.sh --dry-run
 
 # cut one version:
-tools/mitm-logging/backport_mitm.sh --only 02.07.00.55
+tools/mitm-logging/backport_mitm.sh --only 02.09.02.65
 
 # cut all:
 tools/mitm-logging/backport_mitm.sh
@@ -86,7 +87,8 @@ tests/wire-fixtures/<os>/<network_plugin_version>/<channel>/<printer_model>/<flo
 - `<network_plugin_version>` is the `bambu_network_agent/<ver>` on the wire —
   **the plugin/agent version, which is not always the slicer `<ver>`**. Read it
   from the fixture's `meta.network_plugin_version` (the importer fills it from the
-  `User-Agent`), e.g. a slicer `02.07.00.55` capture reports agent `02.07.00.50`.
+  `User-Agent`), e.g. a slicer `02.09.02.65` capture reports agent `02.09.02.50`
+  (older: slicer `02.07.00.55` -> agent `02.07.00.50`).
 - `<channel>` ∈ `cloud | cloud_lan | lan`; `<printer_model>` ∈ `account | h2s |
   h2d | a1 | …`; `<flow>` ∈ `login | preset_sync | start_print | …`.
 

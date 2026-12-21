@@ -43,12 +43,14 @@ int main(int argc, char** argv) {
     void* h = dlopen(so, RTLD_NOW | RTLD_LOCAL);
     if (!h) { std::fprintf(stderr, "dlopen: %s\n", dlerror()); return 2; }
 
+    auto cdc = (bool(*)(bool))R(h, "bambu_network_check_debug_consistent");
     auto gv  = (std::string(*)())R(h, "bambu_network_get_version");
     auto ca  = (void*(*)(std::string))R(h, "bambu_network_create_agent");
     auto scd = (int(*)(void*, std::string))R(h, "bambu_network_set_config_dir");
     auto il  = (int(*)(void*))R(h, "bambu_network_init_log");
     auto st  = (int(*)(void*))R(h, "bambu_network_start");
     auto scf = (int(*)(void*, std::string, std::string))R(h, "bambu_network_set_cert_file");
+    auto scc = (int(*)(void*, std::string))R(h, "bambu_network_set_country_code");
     auto sdisc = (bool(*)(void*, bool, bool))R(h, "bambu_network_start_discovery");
     auto ssdpfn= (int(*)(void*, OnMsgArrivedFn))R(h, "bambu_network_set_on_ssdp_msg_fn");
     auto qom = (int(*)(void*, QueueOnMainFn))R(h, "bambu_network_set_queue_on_main_fn");
@@ -63,7 +65,18 @@ int main(int argc, char** argv) {
     auto dp  = (int(*)(void*))R(h, "bambu_network_disconnect_printer");
     if (!gv || !ca || !scd || !cp || !smp) { std::fprintf(stderr, "missing core symbols\n"); return 2; }
 
-    std::fprintf(stderr, "get_version=%s\n", gv().c_str());
+    bool consistent = cdc ? cdc(false) : true;
+    std::string ver = gv();
+    if (!consistent) ver = "00.00.00.00";
+    std::fprintf(stderr, "get_version=%s debug_consistent=%d\n", ver.c_str(), consistent);
+    const char* expect = std::getenv("BAMBU_EXPECTED_PLUGIN_PREFIX");
+    if (expect && *expect) {
+        if (ver.size() < 8 || ver.substr(0, 8) != std::string(expect)) {
+            std::fprintf(stderr, "version mismatch: plugin %s does not match expected prefix %s\n", ver.c_str(), expect);
+            return 3;
+        }
+        std::fprintf(stderr, "version prefix matches %s\n", expect);
+    }
     void* a = ca(std::string("/tmp"));
     scd(a, std::string(cfg));
     if (il) il(a);
@@ -72,8 +85,12 @@ int main(int argc, char** argv) {
     if (solm) solm(a, [](std::string, std::string){});
     if (sopc) sopc(a, [](std::string){});
     if (som)  som(a, [](std::string, std::string){});
-    if (scf)  scf(a, std::string("/etc/ssl/certs"), std::string("ca-certificates.crt"));
+    const char* cert_dir = std::getenv("BAMBU_CERT_DIR");
+    const char* cert_file = std::getenv("BAMBU_CERT_FILE");
+    if (scf) scf(a, std::string(cert_dir && *cert_dir ? cert_dir : "resources/cert"),
+                    std::string(cert_file && *cert_file ? cert_file : "slicer_base64.cer"));
     if (ssdpfn) ssdpfn(a, [](std::string){});
+    if (scc) scc(a, std::string(std::getenv("BAMBU_COUNTRY_CODE") ? std::getenv("BAMBU_COUNTRY_CODE") : "US"));
     if (st) st(a);
     if (sdisc) { sdisc(a, true, false); for (int i = 0; i < 70; ++i) usleep(100000); }
 

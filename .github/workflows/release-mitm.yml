@@ -6,7 +6,7 @@ name: Release MITM tools (Linux)
 # binary at capture time. Linux-only (the OBN wire-compliance harness the fixtures
 # feed does not support Windows/macOS yet).
 #
-# Triggered by pushing a debug-<ver> tag (e.g. debug-02.07.00.55). The release is
+# Triggered by pushing a debug-<ver> tag (e.g. debug-02.09.02.65). The release is
 # marked as a PRERELEASE on purpose: the default branch carries winget / homebrew
 # workflows that fire on `release: released`; a prerelease fires `prereleased`
 # instead, so those are not triggered by these tooling releases.
@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'BambuStudio version (e.g. 02.07.00.55)'
+        description: 'BambuStudio version (e.g. 02.09.02.65)'
         required: true
         type: string
 
@@ -61,6 +61,8 @@ jobs:
           rm -rf "dist/${NAME}/tools/mitm-logging/__pycache__"
           mkdir -p "dist/${NAME}/docs"
           cp docs/MITM_LOGGING.md "dist/${NAME}/docs/MITM_LOGGING.md"
+          [ -f docs/SOCKLOG_LISTENER.md ] && cp docs/SOCKLOG_LISTENER.md "dist/${NAME}/docs/SOCKLOG_LISTENER.md" || true
+          [ -f docs/MITM_TAMPER_VERDICT.md ] && cp docs/MITM_TAMPER_VERDICT.md "dist/${NAME}/docs/MITM_TAMPER_VERDICT.md" || true
           [ -f docs/RELEASES.md ] && cp docs/RELEASES.md "dist/${NAME}/docs/RELEASES.md" || true
           cat > "dist/${NAME}/USAGE.txt" <<EOF
           BambuStudioDebug MITM capture tooling for BambuStudio ${VER} (Linux only)

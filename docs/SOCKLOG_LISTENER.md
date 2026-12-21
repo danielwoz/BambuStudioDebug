@@ -104,8 +104,12 @@ the wire-confirmed frame offsets); no ThroughTek SDK is involved.
 ```
 tools/mitm-logging/import_tutk_flow.py session.txt \
     -o <obn>/tests/wire-fixtures/linux/<ver>/lan/<model>/tutk_camera/flow.json \
-    --model <model> --version <ver>
+    --model <model> --version <ver> [--slicer-version <slicer_ver>]
 ```
+
+`--version` is the **network plugin/agent** version (e.g. `02.09.02.50` for
+slicer `02.09.02.65`); `--slicer-version` is the slicer client version
+(default `02.09.02.65`).
 
 It isolates the TUTK UDP session, orders the datagrams, and emits an
 `obn-wire-flow/v1` fixture: `meta` / `identity_block` / `vars` / `steps`, one

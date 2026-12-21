@@ -5,8 +5,10 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORK="$(mktemp -d /tmp/abi_tap_smoke.XXXXXX)"
+REPO_ROOT="$(cd "$HERE/../../.." && pwd)"
+AGENT_VER="$(sed -n 's/^#define BAMBU_NETWORK_AGENT_VERSION *"\([^"]*\)".*/\1/p' "$REPO_ROOT/src/slic3r/Utils/bambu_networking.hpp" | head -1)"
 
-GENUINE="${1:-$HOME/.cache/bambu_extract_d/plugins/02.07.01.51/libbambu_networking.so}"
+GENUINE="${1:-$HOME/.cache/bambu_extract_d/plugins/${AGENT_VER}/libbambu_networking.so}"
 
 echo "[smoke] building tap, stub, test"
 g++ -shared -fPIC -O2 -std=c++17 -o "$WORK/abi_tap.so"     "$HERE/abi_tap.cpp"     -ldl

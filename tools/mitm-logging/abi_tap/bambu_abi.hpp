@@ -1,6 +1,6 @@
 // Genuine Bambu network plugin ABI (input-bearing subset), mirrored from the
-// OBN abi_snapshot for v02.07.01 (SOURCE_TAG v02.07.01.57 -- matches the
-// installed 02.07.01.51 plugin's minor ABI). The struct layout and the
+// OBN abi_snapshot for v02.09.02 (matches BambuStudio v02.09.02.65 and the
+// 02.09.02.50 plugin's ABI). The struct layout and the
 // std::function callback types must match the genuine plugin exactly so the tap
 // wrappers share its calling convention (PrintParams and the callbacks are
 // passed BY VALUE => hidden-pointer in the SysV C++ ABI).
@@ -64,6 +64,8 @@ struct PrintParams {
     bool        task_ext_change_assist;
     bool        try_emmc_print;
     std::string svc_context;
+    std::string slicer_uid;
+    std::string queue_plate_id;
 };
 
 // Callback types the print entry points carry (forwarded opaquely by the tap).
