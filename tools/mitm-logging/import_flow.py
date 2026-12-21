@@ -31,6 +31,10 @@ import re
 import sys
 from urllib.parse import urlsplit, parse_qsl
 
+from version_defaults import detect_defaults
+
+_DEFAULT_NET_VER, _DEFAULT_SLICER_VER = detect_defaults()
+
 # ---------------------------------------------------------------------------
 # identity block
 # ---------------------------------------------------------------------------
@@ -550,7 +554,7 @@ def _synth_task_rec(body):
     """A synthetic POST /my/task record (canonical identity headers) so the
     HTTP-oriented step builder works from an abi-only capture."""
     hdrs = [["Host", "api.bambulab.com"],
-            ["User-Agent", "bambu_network_agent/02.09.02.50"],
+            ["User-Agent", f"bambu_network_agent/{_DEFAULT_NET_VER}"],
             ["X-BBL-Client-ID", "<dynamic>"], ["X-BBL-Device-ID", "<dynamic>"],
             ["Authorization", "Bearer <tok>"], ["Content-Type", "application/json"]]
     return {"_proto": "http", "method": "POST",
@@ -1151,8 +1155,8 @@ def recognize_lan_print(recs, args):
 def base_meta(args, flow, channel, model, extra=None):
     meta = {
         "os": args.os or "linux",
-        "network_plugin_version": args.net_ver or "02.09.02.50",
-        "slicer_client_version": args.client_ver or "02.09.02.65",
+        "network_plugin_version": args.net_ver or _DEFAULT_NET_VER,
+        "slicer_client_version": args.client_ver or _DEFAULT_SLICER_VER,
         "channel": args.channel if args.channel and args.channel != "unknown" else channel,
         "printer_model": model,
         "flow": flow,
@@ -1186,17 +1190,26 @@ CANON_IDENTITY = {
               "X-BBL-Agent-Version", "X-BBL-Executable-info", "X-BBL-Agent-OS-Type",
               "X-BBL-Executable-Env", "accept", "Authorization", "Content-Type"],
     "values": {"Host": "api.bambulab.com",
-               "User-Agent": "bambu_network_agent/02.09.02.50",
+               "User-Agent": f"bambu_network_agent/{_DEFAULT_NET_VER}",
                "X-BBL-Client-ID": "<dynamic:slicer:{user_id}:{hex4}>",
                "X-BBL-Client-Name": "BambuStudio", "X-BBL-Client-Type": "slicer",
-               "X-BBL-Client-Version": "02.09.02.65",
+               "X-BBL-Client-Version": _DEFAULT_SLICER_VER,
                "X-BBL-Device-ID": "<dynamic:install-uuid>", "X-BBL-Language": "en-US",
                "X-BBL-OS-Type": "linux", "X-BBL-OS-Version": "5.15.0",
-               "X-BBL-Agent-Version": "02.09.02.50", "X-BBL-Executable-info": "{}",
+               "X-BBL-Agent-Version": _DEFAULT_NET_VER, "X-BBL-Executable-info": "{}",
                "X-BBL-Agent-OS-Type": "linux", "X-BBL-Executable-Env": "false",
                "accept": "application/json",
                "Authorization": "<dynamic:Bearer access_token>",
                "Content-Type": "application/json"}}
+
+
+def canonical_identity(net_ver, client_ver):
+    ident = {"order": list(CANON_IDENTITY["order"]),
+             "values": dict(CANON_IDENTITY["values"])}
+    ident["values"]["User-Agent"] = f"bambu_network_agent/{net_ver}"
+    ident["values"]["X-BBL-Client-Version"] = client_ver
+    ident["values"]["X-BBL-Agent-Version"] = net_ver
+    return ident
 
 
 def build_http_fixture(recs, args, steps, vars_, defaults):
@@ -1206,15 +1219,18 @@ def build_http_fixture(recs, args, steps, vars_, defaults):
         args.channel = defaults.get("channel", "unknown")
     if not recs:
         # abi-only capture (no HTTP): canonical identity block + meta.
+        net_ver = args.net_ver or _DEFAULT_NET_VER
+        client_ver = args.client_ver or _DEFAULT_SLICER_VER
         meta = {"os": args.os or "linux",
-                "network_plugin_version": args.net_ver or "02.09.02.50",
-                "slicer_client_version": args.client_ver or "02.09.02.65",
+                "network_plugin_version": net_ver,
+                "slicer_client_version": client_ver,
                 "channel": args.channel, "printer_model": args.model,
                 "flow": defaults.get("flow", args.flow), "source": "BambuStudio"}
         if defaults.get("_driver_source"):
             meta["driver_source"] = defaults["_driver_source"]
         fx = {"schema": "obn-wire-flow/v1", "meta": meta,
-              "identity_block": CANON_IDENTITY, "vars": vars_, "steps": steps}
+              "identity_block": canonical_identity(net_ver, client_ver),
+              "vars": vars_, "steps": steps}
         if defaults.get("_driver") is not None:
             fx["driver"] = defaults["_driver"]
         return fx

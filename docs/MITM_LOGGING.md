@@ -454,8 +454,9 @@ The protocol table below was verified against the genuine `02.07.01.51` plugin.
 For BambuStudio `v02.09.02.65` the genuine plugin is `02.09.02.50`: the LAN
 connect/status path, headless probe and ABI tap were re-verified on `02.09.02.50`
 (H2D/H2S/A1 `pushall`), while the cloud-MQTT pin-patch rows remain scoped to
-`02.07.01.51` and need re-validation on `02.09.02.50`. Each generated fixture is
-accepted by `wire_compliance_test` (`WIRE-COMPLIANCE OK`):
+`02.07.01.51` and need re-validation on `02.09.02.50`. Fixtures that have a
+harness driver are accepted by `wire_compliance_test` (`WIRE-COMPLIANCE OK`);
+the `lan_print` row below remains structural/vacuous until a LAN driver exists:
 
 | Protocol / flow | Verified against | Result |
 |-----------------|------------------|--------|

@@ -3,7 +3,8 @@
 # BambuStudio release tag and cut a per-version debug release.
 #
 # The MITM addition is PURELY ADDITIVE: it only adds files under
-# tools/mitm-logging/, docs/MITM_LOGGING.md, docs/RELEASES.md and the
+# tools/mitm-logging/, docs/MITM_LOGGING.md, docs/MITM_TAMPER_VERDICT.md,
+# docs/SOCKLOG_LISTENER.md, docs/RELEASES.md and the
 # .github/workflows/release-mitm.yml workflow, plus a gitignore block. It touches
 # NO BambuStudio source, so grafting it onto a stock release tag is zero-conflict
 # (the paths do not exist on the tag). The 4-line CMakeLists hook on the working

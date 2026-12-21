@@ -63,7 +63,12 @@ winget/homebrew `release: released` jobs are not triggered.
 1. Download `bambustudiodebug-mitm-tools-<ver>-linux.tar.gz` from the
    `debug-<ver>` prerelease and unpack it.
 2. Install prerequisites: `python3`, `pip install mitmproxy`, and your own
-   BambuStudio `<ver>` build with the genuine `libbambu_networking.so` plugin.
+   BambuStudio `<ver>` build with the genuine version-matched
+   `libbambu_networking.so` plugin (cached under
+   `~/.cache/bambu_extract_d/plugins/<ver>/`, or passed explicitly to the probe
+   scripts). The bundle carries `version.inc`, `versions.json` and
+   `resources/cert/slicer_base64.cer` so the probe/smoke scripts and importers
+   derive matching defaults without a source checkout.
 3. Capture (see `docs/MITM_LOGGING.md` §4 for every protocol):
    ```
    tools/mitm-logging/capture.sh --studio /path/to/bambu-studio     # HTTPS
