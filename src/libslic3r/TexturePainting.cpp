@@ -3,13 +3,13 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <numeric>
 #include <set>
+#include <utility>
 
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
-
-#include <boost/log/trivial.hpp>
 
 #include "TextureToColor/TextureToColor.hpp"
 #include "TextureToColor/ColorUtils.hpp"
@@ -17,8 +17,24 @@
 #include "Model.hpp"
 #include "TriangleMesh.hpp"
 #include "TriangleSelector.hpp"
+#include "libslic3r/Log.hpp"
 
 namespace Slic3r {
+
+void MeshRepairCacheDeleter::operator()(tex2color::MeshRepairCache* p) const
+{
+    delete p;
+}
+
+MeshRepairCachePtr make_mesh_repair_cache()
+{
+    return MeshRepairCachePtr(new tex2color::MeshRepairCache());
+}
+
+std::size_t texture_max_color_count()
+{
+    return MAX_FILAMENT_COUNT;
+}
 
 static cv::Mat decode_texture_image(const TextureImage& img) {
     if (img.data.empty())
@@ -124,7 +140,135 @@ static void extract_painted_mesh(
     painted.cluster_colors.assign(unique_colors.begin(), unique_colors.end());
 }
 
+static tex2color::TextureToColorSettings make_tex2color_settings(const TexturePaintingSettings& settings)
+{
+    tex2color::TextureToColorSettings algo_settings;
+    algo_settings.target_colors_num  = settings.target_colors_num;
+    algo_settings.smooth_weight      = settings.smooth_weight;
+    algo_settings.oversampling_iters = settings.oversampling_iters;
+    algo_settings.max_cluster_k      = texture_max_color_count();
+    switch (settings.mesh_repair_decision) {
+    case TexturePaintingSettings::MeshRepairDecision::RepairAndImport:
+        algo_settings.mesh_repair_decision = tex2color::MeshRepairDecision::RepairAndImport;
+        break;
+    case TexturePaintingSettings::MeshRepairDecision::ImportWithoutRepair:
+    default:
+        algo_settings.mesh_repair_decision = tex2color::MeshRepairDecision::ImportWithoutRepair;
+        break;
+    }
+    algo_settings.mesh_repair_callback = settings.mesh_repair_callback;
+    algo_settings.mesh_repair_timeout = settings.mesh_repair_timeout;
+    algo_settings.mesh_repair_cache = settings.mesh_repair_cache;
+    return algo_settings;
+}
+
+static bool take_prepared_cache(tex2color::MeshRepairCache* cache,
+                                std::size_t input_face_count,
+                                const TexturePaintingSettings& settings)
+{
+    if (!cache || !cache->has_prepared_mesh)
+        return false;
+    const auto algo = make_tex2color_settings(settings);
+    if (!cache->matches_input(input_face_count,
+                              algo.oversampling_iters,
+                              algo.oversampling_min_face_count,
+                              algo.oversampling_max_face_count)) {
+        cache->invalidate_prepared_mesh();
+        return false;
+    }
+    return true;
+}
+
+bool mesh_repair_cache_can_skip_input(const MeshRepairCachePtr& cache,
+                                      std::size_t input_face_count,
+                                      const TexturePaintingSettings& settings)
+{
+    return take_prepared_cache(cache.get(), input_face_count, settings);
+}
+
+bool mesh_repair_cache_win10_failed(const MeshRepairCachePtr& cache)
+{
+    return cache && cache->win10_attempt == tex2color::MeshRepairAttempt::Failed;
+}
+
+bool copy_prepared_mesh_from_cache(const MeshRepairCachePtr& cache, PaintedMesh& out)
+{
+    if (!cache || !cache->has_prepared_mesh)
+        return false;
+    if (cache->mesh.indices.empty() || cache->face_colors.empty())
+        return false;
+    if (cache->face_colors.size() != cache->mesh.indices.size())
+        return false;
+    extract_painted_mesh(cache->mesh, cache->face_colors, out);
+    return true;
+}
+
+static void bind_paint_callbacks(
+    PaintProgressCallback progress,
+    PaintCancelCallback cancel,
+    tex2color::AlgoProgressCallback& algo_progress,
+    tex2color::AlgoCancelCallback& algo_cancel)
+{
+    if (progress) {
+        algo_progress = [progress](tex2color::AlgoProgress p) {
+            progress(p.percent, p.message);
+        };
+    }
+    if (cancel) {
+        algo_cancel = [cancel]() -> bool { return cancel(); };
+    }
+}
+
+static bool painting_from_repair_cache(
+    const TexturePaintingSettings& settings,
+    PaintProgressCallback progress,
+    PaintCancelCallback cancel,
+    PaintedMesh& painted)
+{
+    auto* cache = settings.mesh_repair_cache;
+    if (!cache || !cache->has_prepared_mesh)
+        return false;
+
+    tex2color::TextureToColorSettings algo_settings = make_tex2color_settings(settings);
+    // Prepared geometry is already stored; do not copy cache->mesh again inside
+    // repair_cluster_smooth, and do not retry Win10 repair.
+    algo_settings.mesh_repair_cache = nullptr;
+    algo_settings.mesh_repair_decision = tex2color::MeshRepairDecision::ImportWithoutRepair;
+    tex2color::AlgoProgressCallback algo_progress = nullptr;
+    tex2color::AlgoCancelCallback algo_cancel = nullptr;
+    bind_paint_callbacks(progress, cancel, algo_progress, algo_cancel);
+
+    tex2color::TriMesh out_mesh;
+    std::vector<std::array<std::size_t,3>> out_face_colors;
+    bool ok = tex2color::ClusterAndSmooth(
+        cache->mesh, cache->face_colors, out_mesh, out_face_colors,
+        algo_settings, algo_progress, algo_cancel);
+    if (!ok)
+        return false;
+
+    extract_painted_mesh(out_mesh, out_face_colors, painted);
+    return true;
+}
+
+bool cluster_from_repair_cache(
+    PaintedMesh& painted,
+    const TexturePaintingSettings& settings,
+    PaintProgressCallback progress,
+    PaintCancelCallback cancel)
+{
+    return painting_from_repair_cache(settings, progress, cancel, painted);
+}
+
 // Build a vertically-stacked atlas from multiple textures and remap per-face UVs.
+//
+// Sub-textures are laid out left-aligned (x=0) at successive y offsets, with
+// atlas_w taken as the maximum width across all sub-textures. UVs must therefore
+// be remapped on BOTH axes so that faces belonging to a sub-texture narrower
+// than atlas_w sample inside that sub-texture's region (left side of the atlas)
+// instead of the right-side zero-padding. Materials that carry only a baseColor
+// (no map_Kd / glTF baseColorTexture) get their own 1x1 swatch at the bottom of
+// the atlas so their faces sample the correct flat colour rather than being
+// silently aliased onto textures[0].
 static bool build_multi_texture_atlas(
     const TexturedMesh& textured,
     cv::Mat& out_atlas,
@@ -135,12 +279,27 @@ static bool build_multi_texture_atlas(
     for (const auto& ti : textured.textures)
         decoded.push_back(decode_texture_image(ti));
 
-    // Determine atlas width (max width across all textures) and per-texture row offsets
+    const bool   has_mapping = !textured.material_texture_map.empty();
+    const size_t nf          = textured.indices.size();
+
+    auto resolve_tex_idx = [&](int mat_idx) -> int {
+        if (!has_mapping || mat_idx < 0
+            || static_cast<size_t>(mat_idx) >= textured.material_texture_map.size())
+            return -1;
+        const int ti = textured.material_texture_map[mat_idx];
+        if (ti < 0 || static_cast<size_t>(ti) >= decoded.size() || decoded[ti].empty())
+            return -1;
+        return ti;
+    };
+
+    // Determine atlas width (max width across all textures) and per-texture row offsets.
     int atlas_w = 0;
     int atlas_h = 0;
     std::vector<int> y_offsets(decoded.size(), 0);
+    int first_usable_tex = -1;
     for (size_t i = 0; i < decoded.size(); ++i) {
         if (decoded[i].empty()) continue;
+        if (first_usable_tex < 0) first_usable_tex = static_cast<int>(i);
         y_offsets[i] = atlas_h;
         atlas_w = std::max(atlas_w, decoded[i].cols);
         atlas_h += decoded[i].rows;
@@ -148,30 +307,62 @@ static bool build_multi_texture_atlas(
     if (atlas_w == 0 || atlas_h == 0)
         return false;
 
+    // Collect materials that have a baseColor but no usable texture so we can
+    // route their faces to a dedicated 1x1 solid swatch instead of aliasing
+    // them onto textures[0].
+    std::map<int, int>                 mat_solid_y;     // mat_idx -> y row in atlas
+    std::map<int, std::array<float,4>> mat_solid_color; // mat_idx -> baseColor (RGBA)
+    for (size_t fi = 0; fi < nf; ++fi) {
+        const int mat_idx = (fi < textured.material_ids.size()) ? textured.material_ids[fi] : -1;
+        if (mat_idx < 0) continue;
+        if (resolve_tex_idx(mat_idx) >= 0) continue;
+        if (static_cast<size_t>(mat_idx) >= textured.material_colors.size()) continue;
+        if (mat_solid_y.find(mat_idx) != mat_solid_y.end()) continue;
+        mat_solid_y[mat_idx]     = atlas_h++;
+        mat_solid_color[mat_idx] = textured.material_colors[mat_idx];
+    }
+
     out_atlas = cv::Mat::zeros(atlas_h, atlas_w, CV_8UC3);
     for (size_t i = 0; i < decoded.size(); ++i) {
         if (decoded[i].empty()) continue;
         cv::Mat roi = out_atlas(cv::Rect(0, y_offsets[i], decoded[i].cols, decoded[i].rows));
         decoded[i].copyTo(roi);
     }
+    for (const auto& kv : mat_solid_color) {
+        const auto& c = kv.second;
+        // OpenCV stores BGR; baseColor is RGBA in [0,1].
+        out_atlas.at<cv::Vec3b>(mat_solid_y[kv.first], 0) = cv::Vec3b(
+            static_cast<uchar>(std::clamp(c[2] * 255.f, 0.f, 255.f)),
+            static_cast<uchar>(std::clamp(c[1] * 255.f, 0.f, 255.f)),
+            static_cast<uchar>(std::clamp(c[0] * 255.f, 0.f, 255.f)));
+    }
 
-    // Remap UVs: for each face, shift v into the correct vertical band
-    const size_t nf = textured.indices.size();
-    const bool has_mapping = !textured.material_texture_map.empty();
     out_uv_coords.resize(nf);
-
     for (size_t fi = 0; fi < nf; ++fi) {
-        int mat_idx = (fi < textured.material_ids.size()) ? textured.material_ids[fi] : -1;
-        int tex_idx = -1;
-        if (has_mapping && mat_idx >= 0 && static_cast<size_t>(mat_idx) < textured.material_texture_map.size())
-            tex_idx = textured.material_texture_map[mat_idx];
-        if (tex_idx < 0) tex_idx = 0;
+        const int mat_idx = (fi < textured.material_ids.size()) ? textured.material_ids[fi] : -1;
+        const int tex_idx = resolve_tex_idx(mat_idx);
 
-        int y_off = 0;
-        int th = atlas_h;
-        if (tex_idx >= 0 && static_cast<size_t>(tex_idx) < decoded.size() && !decoded[tex_idx].empty()) {
+        // Pick the atlas region this face samples from.
+        int  y_off = 0, x_off = 0, th = atlas_h, tw = atlas_w;
+        bool use_solid = false;
+        if (tex_idx >= 0) {
             y_off = y_offsets[tex_idx];
-            th = decoded[tex_idx].rows;
+            th    = decoded[tex_idx].rows;
+            tw    = decoded[tex_idx].cols;
+        } else if (mat_idx >= 0 && mat_solid_y.count(mat_idx) > 0) {
+            y_off     = mat_solid_y[mat_idx];
+            th        = 1;
+            tw        = 1;
+            use_solid = true;
+        } else if (first_usable_tex >= 0) {
+            // Last-resort fallback: faces without a material or without any
+            // baseColor still need somewhere to sample; the first usable
+            // texture preserves legacy behaviour and, with the per-axis
+            // remapping below, no longer aliases onto the zero-padded right
+            // margin even when sub-textures have unequal widths.
+            y_off = y_offsets[first_usable_tex];
+            th    = decoded[first_usable_tex].rows;
+            tw    = decoded[first_usable_tex].cols;
         }
 
         out_uv_coords[fi].resize(3);
@@ -190,10 +381,24 @@ static bool build_multi_texture_atlas(
                     v = textured.uvs[vtx_idx][1];
                 }
             }
-            // Wrap to [0,1) then remap into atlas vertical band
-            v = v - std::floor(v);
-            float v_atlas = (y_off + v * th) / static_cast<float>(atlas_h);
-            out_uv_coords[fi][vi] = Vec2f(u, v_atlas);
+            if (use_solid) {
+                // Aim at the centre of the 1x1 swatch so bilinear sampling
+                // (in tex2color) cannot drift into neighbouring rows.
+                const float u_atlas = (x_off + 0.5f) / static_cast<float>(atlas_w);
+                const float v_atlas = (y_off + 0.5f) / static_cast<float>(atlas_h);
+                out_uv_coords[fi][vi] = Vec2f(u_atlas, v_atlas);
+            } else {
+                // Wrap to [0,1) on both axes (OBJ tile UVs may step outside
+                // the unit square), then scale by the sub-texture extents so
+                // samples land inside its actual region. Without scaling u,
+                // any sub-texture narrower than atlas_w would have all its
+                // faces sampled from the right-side zero-padding.
+                u = u - std::floor(u);
+                v = v - std::floor(v);
+                const float u_atlas = (x_off + u * tw) / static_cast<float>(atlas_w);
+                const float v_atlas = (y_off + v * th) / static_cast<float>(atlas_h);
+                out_uv_coords[fi][vi] = Vec2f(u_atlas, v_atlas);
+            }
         }
     }
     return true;
@@ -206,6 +411,9 @@ bool texture_to_painting(
     PaintProgressCallback progress,
     PaintCancelCallback cancel)
 {
+    if (take_prepared_cache(settings.mesh_repair_cache, textured.indices.size(), settings))
+        return painting_from_repair_cache(settings, progress, cancel, painted);
+
     if (textured.vertices.empty() || textured.indices.empty() || textured.textures.empty())
         return false;
 
@@ -236,26 +444,14 @@ bool texture_to_painting(
         build_tex2color_mesh(textured, input_mesh, uv_coords);
     }
 
-    tex2color::TextureToColorSettings algo_settings;
-    algo_settings.target_colors_num  = settings.target_colors_num;
-    algo_settings.smooth_weight      = settings.smooth_weight;
-    algo_settings.oversampling_iters = settings.oversampling_iters;
+    tex2color::TextureToColorSettings algo_settings = make_tex2color_settings(settings);
 
     tex2color::AlgoProgressCallback algo_progress = nullptr;
-    if (progress) {
-        algo_progress = [&progress](tex2color::AlgoProgress p) {
-            progress(p.percent, p.message);
-        };
-    }
-
     tex2color::AlgoCancelCallback algo_cancel = nullptr;
-    if (cancel) {
-        algo_cancel = [&cancel]() -> bool { return cancel(); };
-    }
+    bind_paint_callbacks(progress, cancel, algo_progress, algo_cancel);
 
     tex2color::TriMesh color_mesh;
     std::vector<std::array<std::size_t,3>> face_colors;
-
     bool ok = tex2color::TextureToColor(
         input_mesh, uv_coords, texture,
         color_mesh, face_colors,
@@ -268,38 +464,177 @@ bool texture_to_painting(
     return true;
 }
 
-static std::array<double,3> rgb_to_lab(double r, double g, double b) {
-    auto linearize = [](double c) -> double {
-        c /= 255.0;
-        return (c > 0.04045) ? std::pow((c + 0.055) / 1.055, 2.4) : c / 12.92;
+bool face_colors_to_painting(
+    const TexturedMesh& mesh,
+    PaintedMesh& painted,
+    const TexturePaintingSettings& settings,
+    PaintProgressCallback progress,
+    PaintCancelCallback cancel)
+{
+    if (take_prepared_cache(settings.mesh_repair_cache, mesh.indices.size(), settings))
+        return painting_from_repair_cache(settings, progress, cancel, painted);
+
+    if (mesh.vertices.empty() || mesh.indices.empty() || mesh.precomputed_face_colors.empty())
+        return false;
+
+    // Build tex2color::TriMesh from input geometry
+    tex2color::TriMesh input_mesh;
+    input_mesh.vertices.resize(mesh.vertices.size());
+    for (size_t i = 0; i < mesh.vertices.size(); ++i)
+        input_mesh.vertices[i] = Vec3f(mesh.vertices[i][0], mesh.vertices[i][1], mesh.vertices[i][2]);
+    input_mesh.indices.resize(mesh.indices.size());
+    for (size_t i = 0; i < mesh.indices.size(); ++i)
+        input_mesh.indices[i] = Vec3i(mesh.indices[i][0], mesh.indices[i][1], mesh.indices[i][2]);
+
+    tex2color::TextureToColorSettings algo_settings = make_tex2color_settings(settings);
+
+    tex2color::AlgoProgressCallback algo_progress = nullptr;
+    tex2color::AlgoCancelCallback algo_cancel = nullptr;
+    bind_paint_callbacks(progress, cancel, algo_progress, algo_cancel);
+
+    tex2color::TriMesh out_mesh;
+    std::vector<std::array<std::size_t,3>> out_face_colors;
+    bool ok = tex2color::ClusterAndSmooth(
+        input_mesh, mesh.precomputed_face_colors, out_mesh, out_face_colors,
+        algo_settings, algo_progress, algo_cancel,
+        mesh.precomputed_vertex_colors);
+
+    if (!ok)
+        return false;
+
+    extract_painted_mesh(out_mesh, out_face_colors, painted);
+    return true;
+}
+
+// Source colors are already a small exact palette (standard 3MF color groups), so the
+// texture pipeline's repair / oversample / smooth stages have nothing to contribute and
+// would only rebuild the geometry. Cluster in color space instead and leave the mesh
+// alone, except for the vertex-color preview split below.
+bool standard_3mf_colors_to_painting(
+    const TexturedMesh& mesh,
+    PaintedMesh& painted,
+    const TexturePaintingSettings& settings,
+    PaintProgressCallback progress,
+    PaintCancelCallback cancel)
+{
+    painted = PaintedMesh();
+    if (mesh.indices.empty() || mesh.vertices.empty() ||
+        mesh.precomputed_vertex_colors.size() != mesh.vertices.size())
+        return false;
+
+    auto report = [&progress](int percent, const char* message) {
+        if (progress)
+            progress(percent, message);
     };
-    double rl = linearize(r), gl = linearize(g), bl = linearize(b);
+    auto cancelled = [&cancel]() { return cancel && cancel(); };
 
-    double x = 0.4124564 * rl + 0.3575761 * gl + 0.1804375 * bl;
-    double y = 0.2126729 * rl + 0.7151522 * gl + 0.0721750 * bl;
-    double z = 0.0193339 * rl + 0.1191920 * gl + 0.9503041 * bl;
+    report(0, "Collecting colors");
+    if (cancelled())
+        return false;
 
-    x /= 0.95047; y /= 1.0; z /= 1.08883;
+    // Per-face colors are averages of the corner colors, so clustering them would invent
+    // colors the file never had. Cluster the source palette instead.
+    using RGB = std::array<std::size_t,3>;
+    std::vector<RGB> unique_colors;
+    std::map<RGB, std::size_t> unique_index;
+    std::vector<std::size_t> vertex_source_ids(mesh.vertices.size());
+    for (size_t i = 0; i < mesh.vertices.size(); ++i) {
+        RGB rgb;
+        for (int c = 0; c < 3; ++c)
+            rgb[c] = static_cast<std::size_t>(std::lround(std::clamp(mesh.precomputed_vertex_colors[i][c], 0.0f, 1.0f) * 255.0f));
+        auto inserted = unique_index.emplace(rgb, unique_colors.size());
+        if (inserted.second)
+            unique_colors.push_back(rgb);
+        vertex_source_ids[i] = inserted.first->second;
+    }
 
-    auto f = [](double t) -> double {
-        return (t > 0.008856) ? std::cbrt(t) : (7.787 * t + 16.0 / 116.0);
-    };
-    double L = 116.0 * f(y) - 16.0;
-    double a = 500.0 * (f(x) - f(y));
-    double b_val = 200.0 * (f(y) - f(z));
-    return {L, a, b_val};
+    const std::size_t max_cluster = texture_max_color_count();
+    const std::size_t target = settings.target_colors_num == 0
+        ? std::min(unique_colors.size(), max_cluster)
+        : std::min(settings.target_colors_num, max_cluster);
+
+    report(20, "Clustering colors");
+    if (cancelled())
+        return false;
+
+    // The file already fits within the requested count, so keep its exact colors rather
+    // than clustering them and drifting off the authored values.
+    std::vector<RGB> centers;
+    std::vector<std::size_t> cluster_labels;
+    if (unique_colors.size() <= target) {
+        centers = unique_colors;
+        cluster_labels.resize(unique_colors.size());
+        std::iota(cluster_labels.begin(), cluster_labels.end(), 0);
+    } else {
+        tex2color::TextureToColorSettings algo_settings = make_tex2color_settings(settings);
+        algo_settings.target_colors_num = settings.target_colors_num == 0 ? 0 : target;
+        tex2color::AlgoProgressCallback algo_progress = nullptr;
+        tex2color::AlgoCancelCallback algo_cancel = nullptr;
+        bind_paint_callbacks(nullptr, cancel, algo_progress, algo_cancel);
+        if (!tex2color::quantize_colors(unique_colors, algo_settings, algo_cancel, centers, cluster_labels))
+            return false;
+    }
+    if (centers.empty() || cluster_labels.size() != unique_colors.size())
+        return false;
+
+    report(60, "Building preview");
+    if (cancelled())
+        return false;
+
+    tex2color::TriMesh preview_mesh;
+    preview_mesh.vertices.resize(mesh.vertices.size());
+    for (size_t i = 0; i < mesh.vertices.size(); ++i)
+        preview_mesh.vertices[i] = Vec3f(mesh.vertices[i][0], mesh.vertices[i][1], mesh.vertices[i][2]);
+    preview_mesh.indices.resize(mesh.indices.size());
+    for (size_t i = 0; i < mesh.indices.size(); ++i)
+        preview_mesh.indices[i] = Vec3i(mesh.indices[i][0], mesh.indices[i][1], mesh.indices[i][2]);
+
+    // Split across color borders so the preview shows the same sharp boundaries the
+    // painting will produce inside a triangle. This mesh never reaches the model.
+    std::vector<std::size_t> vertex_cluster_ids(vertex_source_ids.size());
+    for (size_t i = 0; i < vertex_source_ids.size(); ++i)
+        vertex_cluster_ids[i] = cluster_labels[vertex_source_ids[i]];
+    std::vector<std::array<std::size_t,3>> face_colors;
+    if (!tex2color::adaptive_split_by_vertex_clusters(preview_mesh, vertex_cluster_ids, centers, face_colors))
+        return false;
+
+    if (cancelled())
+        return false;
+
+    // Cluster colors are derived from the faces that actually use them, so a cluster that
+    // ended up empty never takes a color slot in the dialog. They come out sorted.
+    extract_painted_mesh(preview_mesh, face_colors, painted);
+    for (size_t i = 0; i < unique_colors.size(); ++i) {
+        const RGB& center = centers[cluster_labels[i]];
+        auto it = std::lower_bound(painted.cluster_colors.begin(), painted.cluster_colors.end(), center);
+        painted.original_color_to_cluster[unique_colors[i]] =
+            it != painted.cluster_colors.end() && *it == center ? int(it - painted.cluster_colors.begin()) : -1;
+    }
+    report(100, "Completed");
+
+    BOOST_LOG_TRIVIAL(info) << "clustered " << unique_colors.size()
+                            << " source colors into " << painted.cluster_colors.size();
+    return true;
 }
 
 double compute_delta_e(
     const std::array<std::size_t,3>& rgb1,
     const std::array<float,4>& rgba2)
 {
-    auto lab1 = rgb_to_lab((double)rgb1[0], (double)rgb1[1], (double)rgb1[2]);
-    auto lab2 = rgb_to_lab(rgba2[0] * 255.0, rgba2[1] * 255.0, rgba2[2] * 255.0);
-    double dL = lab1[0] - lab2[0];
-    double da = lab1[1] - lab2[1];
-    double db = lab1[2] - lab2[2];
-    return std::sqrt(dL*dL + da*da + db*db);
+    return tex2color::color_utils::calc_rgb_color_difference_by_ciede2000(
+        rgb1,
+        {
+            static_cast<std::size_t>(rgba2[0] * 255.0f),
+            static_cast<std::size_t>(rgba2[1] * 255.0f),
+            static_cast<std::size_t>(rgba2[2] * 255.0f)
+        });
+}
+
+double compute_delta_e(
+    const std::array<std::size_t,3>& rgb1,
+    const std::array<std::size_t,3>& rgb2)
+{
+    return tex2color::color_utils::calc_rgb_color_difference_by_ciede2000(rgb1, rgb2);
 }
 
 std::vector<FilamentMatch> match_clusters_to_filaments(
@@ -370,7 +705,26 @@ bool apply_painted_mesh_to_volume(
     // and CGAL polygon-soup repair, so the painted vertex count and
     // bbox no longer match the original textured mesh and a bbox-
     // center alignment would silently displace the geometry.
-    const Vec3d mesh_offset = volume.source.mesh_offset;
+    //
+    // If the model has been scaled by Model::convert_from_meters /
+    // convert_from_imperial_units after load, the painted mesh fed
+    // here is already in millimetres (Model::convert_* also scales
+    // texture_mesh in place) while source.mesh_offset was recorded
+    // before the conversion and therefore still lives in the original
+    // pre-scaled frame. Bring it into the same frame as the painted
+    // vertices so the alignment shift below stays correct on the
+    // textured-import path. This compensation is scoped to this
+    // function so that other (non-textured) import paths are not
+    // affected.
+    Vec3d mesh_offset = volume.source.mesh_offset;
+    double unit_scale = 1.0;
+    if (volume.source.is_converted_from_meters)
+        unit_scale = 1000.0;
+    else if (volume.source.is_converted_from_inches)
+        unit_scale = 25.4;
+    if (unit_scale != 1.0)
+        mesh_offset *= unit_scale;
+
     if (!mesh_offset.isApprox(Vec3d::Zero()))
         new_mesh.translate(-mesh_offset.cast<float>());
     new_mesh.set_init_shift(mesh_offset);
@@ -385,12 +739,16 @@ bool apply_painted_mesh_to_volume(
         const double drift     = (new_center - cur_center).norm();
         if (drift > 0.05 * std::max(1.0, diag))
             BOOST_LOG_TRIVIAL(warning)
-                << "apply_painted_mesh_to_volume: painted bbox center drifted by "
-                << drift << " (bbox diag=" << diag << ")";
+                << "painted bbox center drifted by "
+                << drift << " (bbox diag=" << diag
+                << ", unit_scale=" << unit_scale
+                << ", from_meters=" << volume.source.is_converted_from_meters
+                << ", from_inches=" << volume.source.is_converted_from_inches << ")";
         else if (drift > 1e-3 * std::max(1.0, diag))
             BOOST_LOG_TRIVIAL(info)
-                << "apply_painted_mesh_to_volume: minor bbox drift "
-                << drift << " (bbox diag=" << diag << ")";
+                << "minor bbox drift "
+                << drift << " (bbox diag=" << diag
+                << ", unit_scale=" << unit_scale << ")";
     }
 
     volume.set_mesh(std::move(new_mesh));

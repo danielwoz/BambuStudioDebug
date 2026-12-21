@@ -15,6 +15,12 @@ if (MSVC)
     if (_msvc_target_arch STREQUAL "ARM64" OR _msvc_target_arch STREQUAL "AARCH64")
         set(_is_arm64 TRUE)
     endif ()
+    if (_msvc_target_arch STREQUAL "ARM64EC")
+        # Intel IPP has no ARM64EC-linkable distribution (prebuilt x64 IPP
+        # members fail to resolve in an EC link), and softintrin'd SSE dispatch
+        # would be slower than plain C++ compiled native - treat like arm64.
+        set(_is_arm64 TRUE)
+    endif ()
 else ()
     if (CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$")
         set(_is_arm64 TRUE)
@@ -50,6 +56,7 @@ bambustudio_add_cmake_project(OpenCV
     URL_HASH SHA256=1ec1cba65f9f20fe5a41fda1586e01c70ea0c9a6d7b67c9e13edf0cfe2239277
     PATCH_COMMAND git apply ${OpenCV_DIRECTORY_FLAG} --verbose --ignore-space-change --whitespace=fix ${CMAKE_CURRENT_LIST_DIR}/0001-OpenCV-fix.patch ${CMAKE_CURRENT_LIST_DIR}/0002-clang19-macos.patch
     CMAKE_ARGS
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5
     -DBUILD_SHARED_LIBS=0
        -DBUILD_PERE_TESTS=OFF
        -DBUILD_TESTS=OFF

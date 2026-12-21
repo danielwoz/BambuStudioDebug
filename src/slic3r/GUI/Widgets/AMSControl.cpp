@@ -1,6 +1,5 @@
 #include "AMSControl.hpp"
 #include "Label.hpp"
-#include "../BitmapCache.hpp"
 #include "../I18N.hpp"
 #include "../GUI_App.hpp"
 
@@ -8,20 +7,22 @@
 #include "slic3r/GUI/DeviceTab/uiAmsHumidityPopup.h"
 
 #include "slic3r/GUI/DeviceCore/DevManager.h"
+#include "slic3r/GUI/DeviceCore/DevInfo.h"
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
+#include "slic3r/GUI/DeviceCore/DevDryer.h"
 #include "slic3r/GUI/DeviceCore/DevFilaSwitch.h"
 
 #include <wx/simplebook.h>
 #include <wx/dcgraph.h>
+#include "libslic3r/Log.hpp"
 
-#include <boost/log/trivial.hpp>
-
-#include "CalibUtils.hpp"
 
 namespace Slic3r { namespace GUI {
 
 #define AMS_CANS_SIZE wxSize(FromDIP(284), -1)
 #define AMS_CANS_WINDOW_SIZE wxSize(FromDIP(264), -1)
+#define AMS_CANS_ARROW_LEFT_WINDOW_SIZE wxSize(FromDIP(197), -1)
+#define AMS_CANS_ARROW_RIGHT_WINDOW_SIZE wxSize(FromDIP(60), -1)
 #define SINGLE_SLOT_AMS_PANEL_SIZE wxSize(FromDIP(264), FromDIP(160))
 
 
@@ -30,7 +31,6 @@ AMSControl::AMSControl(wxWindow *parent, wxWindowID id, const wxPoint &pos, cons
     , m_Humidity_tip_popup(AmsHumidityTipPopup(this))
     , m_percent_humidity_dry_popup(new uiAmsPercentHumidityDryPopup(this))
     , m_ams_introduce_popup(AmsIntroducePopup(this))
-    , m_ams_dry_ctr_win(new AMSDryCtrWin(this))
 {
     Slic3r::DeviceManager* dev = Slic3r::GUI::wxGetApp().getDeviceManager();
     if (dev) {
@@ -74,10 +74,34 @@ AMSControl::AMSControl(wxWindow *parent, wxWindowID id, const wxPoint &pos, cons
     m_panel_prv_right->Layout();
     //m_sizer_items_right->Fit(m_panel_prv_right);
 
+    // note: origin right split to arrow left & right
+    // origin left      |        origin right
+    // origin left      | arrow_left  |    arrow_right
+
+    m_sizer_prv_arrow_left = new wxBoxSizer(wxHORIZONTAL);
+    m_panel_prv_arrow_left = new wxScrolledWindow(m_amswin, wxID_ANY);
+    m_panel_prv_arrow_left->SetScrollRate(10, 0);
+    m_panel_prv_arrow_left->SetSize(AMS_ITEMS_ARROW_LEFT_PANEL_SIZE);
+    m_panel_prv_arrow_left->SetMinSize(AMS_ITEMS_ARROW_LEFT_PANEL_SIZE);
+    m_panel_prv_arrow_left->SetBackgroundColour(AMS_CONTROL_DEF_BLOCK_BK_COLOUR);
+    m_panel_prv_arrow_left->SetSizer(m_sizer_prv_arrow_left);
+    m_panel_prv_arrow_left->Layout();
+
+    m_sizer_prv_arrow_right = new wxBoxSizer(wxHORIZONTAL);
+    m_panel_prv_arrow_right = new wxScrolledWindow(m_amswin, wxID_ANY);
+    m_panel_prv_arrow_right->SetScrollRate(10, 0);
+    m_panel_prv_arrow_right->SetSize(AMS_ITEMS_ARROW_RIGHT_PANEL_SIZE);
+    m_panel_prv_arrow_right->SetMinSize(AMS_ITEMS_ARROW_RIGHT_PANEL_SIZE);
+    m_panel_prv_arrow_right->SetBackgroundColour(AMS_CONTROL_DEF_BLOCK_BK_COLOUR);
+    m_panel_prv_arrow_right->SetSizer(m_sizer_prv_arrow_right);
+    m_panel_prv_arrow_right->Layout();
+
     /*m_sizer_ams_items->Add(m_panel_prv_left, 0, wxALIGN_CENTER|wxLEFT|wxRIGHT, FromDIP(5));
     m_sizer_ams_items->Add(m_panel_prv_right, 0, wxALIGN_CENTER|wxLEFT|wxRIGHT, FromDIP(5));*/
     m_sizer_ams_items->Add(m_panel_prv_left, 0, wxLEFT | wxRIGHT, FromDIP(5));
     m_sizer_ams_items->Add(m_panel_prv_right, 0, wxLEFT | wxRIGHT, FromDIP(5));
+    m_sizer_ams_items->Add(m_panel_prv_arrow_left, 0, wxLEFT | wxRIGHT, FromDIP(5));
+    m_sizer_ams_items->Add(m_panel_prv_arrow_right, 0, wxLEFT | wxRIGHT, FromDIP(5));
 
     //m_panel_prv_right->Hide();
 
@@ -88,6 +112,8 @@ AMSControl::AMSControl(wxWindow *parent, wxWindowID id, const wxPoint &pos, cons
     //ams area
     m_sizer_ams_area_left = new wxBoxSizer(wxHORIZONTAL);
     m_sizer_ams_area_right = new wxBoxSizer(wxHORIZONTAL);
+    m_sizer_ams_area_arrow_left = new wxBoxSizer(wxHORIZONTAL);
+    m_sizer_ams_area_arrow_right = new wxBoxSizer(wxHORIZONTAL);
     m_sizer_down_road = new wxBoxSizer(wxHORIZONTAL);
 
     m_simplebook_ams_left = new wxSimplebook(m_amswin, wxID_ANY, wxDefaultPosition, AMS_CANS_WINDOW_SIZE, 0);
@@ -100,16 +126,27 @@ AMSControl::AMSControl(wxWindow *parent, wxWindowID id, const wxPoint &pos, cons
     //m_sizer_ams_area_right->Add(m_simplebook_ams_right, 0, wxLEFT | wxRIGHT, FromDIP(5));
     m_sizer_ams_area_right->Add(m_simplebook_ams_right, 0, wxALIGN_CENTER, 0);
 
+    m_simplebook_ams_arrow_left = new wxSimplebook(m_amswin, wxID_ANY, wxDefaultPosition, AMS_CANS_ARROW_LEFT_WINDOW_SIZE, 0);
+    m_simplebook_ams_arrow_left->SetBackgroundColour(AMS_CONTROL_DEF_BLOCK_BK_COLOUR);
+    //m_sizer_ams_arearrow_leftht->Add(m_simplebook_ams_right, 0, wxLEFT | wxRIGHT, FromDIP(5));
+    m_sizer_ams_area_arrow_left->Add(m_simplebook_ams_arrow_left, 0, wxALIGN_CENTER, 0);
+
+    m_simplebook_ams_arrow_right = new wxSimplebook(m_amswin, wxID_ANY, wxDefaultPosition, AMS_CANS_ARROW_RIGHT_WINDOW_SIZE, 0);
+    m_simplebook_ams_arrow_right->SetBackgroundColour(AMS_CONTROL_DEF_BLOCK_BK_COLOUR);
+    //m_sizer_ams_area_right->Add(m_simplebook_ams_right, 0, wxLEFT | wxRIGHT, FromDIP(5));
+    m_sizer_ams_area_arrow_right->Add(m_simplebook_ams_arrow_right, 0, wxALIGN_CENTER, 0);
+
     m_down_road = new AMSRoadDownPart(m_amswin, wxID_ANY, wxDefaultPosition, AMS_DOWN_ROAD_SIZE);
     m_sizer_down_road->Add(m_down_road, 0, wxTOP, 0);
-
     // ams mode
     //
-    m_simplebook_ams_right->SetBackgroundColour(AMS_CONTROL_DEF_BLOCK_BK_COLOUR);
+    // m_simplebook_ams_right->SetBackgroundColour(AMS_CONTROL_DEF_BLOCK_BK_COLOUR);
 
 
     m_sizer_ams_area_left->Layout();
     m_sizer_ams_area_right->Layout();
+    m_sizer_ams_area_arrow_left->Layout();
+    m_sizer_ams_area_arrow_right->Layout();
 
 
     m_sizer_ams_option = new wxBoxSizer(wxHORIZONTAL);
@@ -243,9 +280,12 @@ AMSControl::AMSControl(wxWindow *parent, wxWindowID id, const wxPoint &pos, cons
     m_sizer_ams_option->Add(m_panel_option_right, 0, wxALIGN_TOP, 0);
 
 
-    m_sizer_ams_body->Add(m_sizer_ams_area_left, wxALIGN_CENTER, 0);
-    m_sizer_ams_body->AddSpacer(FromDIP(10));
-    m_sizer_ams_body->Add(m_sizer_ams_area_right, wxALIGN_CENTER, 0);
+    m_sizer_ams_body->Add(m_sizer_ams_area_left, 0, wxALIGN_CENTER | wxLEFT | wxRIGHT, FromDIP(5));
+    m_sizer_ams_body->Add(m_sizer_ams_area_right, 0, wxALIGN_CENTER | wxLEFT | wxRIGHT, FromDIP(5));
+    m_item_ams_area_arrow_left = m_sizer_ams_body->Add(m_sizer_ams_area_arrow_left, 0, wxALIGN_CENTER | wxLEFT | wxRIGHT, FromDIP(4));
+    m_item_ams_area_arrow_right = m_sizer_ams_body->Add(m_sizer_ams_area_arrow_right, 0, wxALIGN_CENTER | wxLEFT | wxRIGHT, FromDIP(5));
+    m_sizer_ams_body->Show(m_sizer_ams_area_arrow_left, false);
+    m_sizer_ams_body->Show(m_sizer_ams_area_arrow_right, false);
 
     m_sizer_body->Add(m_sizer_ams_items, 0, wxALIGN_CENTER, 0);
     m_sizer_body->Add(0, 0, 1, wxEXPAND | wxTOP, FromDIP(10));
@@ -304,13 +344,11 @@ AMSControl::AMSControl(wxWindow *parent, wxWindowID id, const wxPoint &pos, cons
                 int humidity_value = info->humidity_display_idx;
                 if (humidity_value > 0 && humidity_value <= 5) { m_Humidity_tip_popup.set_humidity_level(humidity_value); }
                 m_Humidity_tip_popup.Popup();
-            } else if (obj && obj->is_support_remote_dry && (info->ams_type == DevAmsType::N3F || info->ams_type == DevAmsType::N3S)){
-                m_ams_dry_ctr_win->set_ams_id(info->ams_id);
-
+            } else if (auto dryer = (obj && obj->GetFilaSystem()) ? obj->GetFilaSystem()->GetDryerMgr().Find(info->ams_id) : std::nullopt;
+                       dryer && dryer->IsSupportRemoteDry(obj)) {
                 wxPoint img_pos = ClientToScreen(wxPoint(0, 0));
-                wxPoint popup_pos(img_pos.x - m_ams_dry_ctr_win->GetSize().GetWidth() + FromDIP(150), img_pos.y - FromDIP(80));
-                m_ams_dry_ctr_win->Move(popup_pos);
-                m_ams_dry_ctr_win->ShowModal();
+                wxPoint popup_pos(img_pos.x - FromDIP(700) + FromDIP(150), img_pos.y - FromDIP(80));
+                AMSDryCtrWin::RunModal(this, info->ams_id, popup_pos);
             } else {
                 m_percent_humidity_dry_popup->Update(info);
 
@@ -331,11 +369,28 @@ void AMSControl::on_retry()
     post_event(wxCommandEvent(EVT_AMS_RETRY));
 }
 
-AMSControl::~AMSControl() 
+void AMSControl::dismiss_filament_hint(const std::string& ams_id, const std::string& slot_id)
 {
-    if (m_ams_dry_ctr_win) {
-        delete m_ams_dry_ctr_win;
-    }
+    auto it = m_ams_item_list.find(ams_id);
+    if (it == m_ams_item_list.end() || !it->second) return;
+    auto libs = it->second->get_can_lib_list();
+    auto lib_it = libs.find(slot_id);
+    if (lib_it != libs.end() && lib_it->second)
+    lib_it->second->set_new_filament_hint(false);
+}
+
+void AMSControl::show_filament_hint(const std::string& ams_id, const std::string& slot_id)
+{
+    auto it = m_ams_item_list.find(ams_id);
+    if (it == m_ams_item_list.end() || !it->second) return;
+    auto libs = it->second->get_can_lib_list();
+    auto lib_it = libs.find(slot_id);
+    if (lib_it != libs.end() && lib_it->second)
+        lib_it->second->set_new_filament_hint(true);
+}
+
+AMSControl::~AMSControl()
+{
 }
 
 std::string AMSControl::GetCurentAms() {
@@ -394,6 +449,17 @@ bool AMSControl::isFilaSwitchInstalled() const
     return false;
 }
 
+bool AMSControl::IsAmsMixed(const std::vector<AMSinfo> &ams_info)
+{
+    std::set<DevAmsType> ams_kind;
+
+    for (auto info : ams_info) {
+        ams_kind.insert(info.ams_type);
+    }
+
+    return ams_kind.size() > 1 && ams_kind.find(DevAmsType::AMS_LITE) != ams_kind.end();
+}
+
 void AMSControl::AmsSelectedSwitch(wxCommandEvent& event) {
     std::string ams_id_selected = std::to_string(event.GetInt());
     if (m_current_ams != ams_id_selected){
@@ -414,6 +480,7 @@ void AMSControl::AmsSelectedSwitch(wxCommandEvent& event) {
             }
         }
         catch (...){
+            BOOST_LOG_TRIVIAL(warning) << current_exception_message();
             ;
         }
     }
@@ -432,6 +499,7 @@ void AMSControl::AmsSelectedSwitch(wxCommandEvent& event) {
             }
         }
         catch (...) {
+            BOOST_LOG_TRIVIAL(warning) << current_exception_message();
             ;
         }
     }
@@ -456,7 +524,7 @@ void AMSControl::EnableLoadFilamentBtn(bool enable, const std::string& ams_id, c
 {
     m_button_extruder_feed->Enable(enable);
     if (m_button_extruder_feed->GetToolTipText() != tips) {
-        BOOST_LOG_TRIVIAL(info) << "ams_id=" << ams_id << ", can_id=" << can_id << "  Set Load Filament Button ToolTip : " << tips.ToUTF8();
+        BOOST_LOG_TRIVIAL(info) << KV(log_key::ams_id, ams_id) << "can_id=" << can_id << "  Set Load Filament Button ToolTip : " << tips.ToUTF8();
         m_button_extruder_feed->SetToolTip(tips);
     }
 }
@@ -465,7 +533,7 @@ void AMSControl::EnableUnLoadFilamentBtn(bool enable, const std::string& ams_id,
 {
     m_button_extruder_back->Enable(enable);
     if (m_button_extruder_back->GetToolTipText() != tips) {
-        BOOST_LOG_TRIVIAL(info) << "ams_id=" << ams_id << ", can_id=" << can_id << "  Set Unload Filament Button ToolTip : " << tips.ToUTF8();
+        BOOST_LOG_TRIVIAL(info) << KV(log_key::ams_id, ams_id) << "can_id=" << can_id << "  Set Unload Filament Button ToolTip : " << tips.ToUTF8();
         m_button_extruder_back->SetToolTip(tips);
     }
 }
@@ -576,10 +644,6 @@ void AMSControl::msw_rescale()
         m_percent_humidity_dry_popup->msw_rescale();
     }
 
-    if (m_ams_dry_ctr_win) {
-        m_ams_dry_ctr_win->msw_rescale();
-    }
-
     m_Humidity_tip_popup.msw_rescale();
 
     Layout();
@@ -590,12 +654,20 @@ void AMSControl::msw_rescale()
 void AMSControl::ClearAms() {
     m_simplebook_ams_right->DeleteAllPages();
     m_simplebook_ams_left->DeleteAllPages();
+    m_simplebook_ams_arrow_left->DeleteAllPages();
+    m_simplebook_ams_arrow_right->DeleteAllPages();
     m_simplebook_ams_right->DestroyChildren();
     m_simplebook_ams_left->DestroyChildren();
+    m_simplebook_ams_arrow_left->DestroyChildren();
+    m_simplebook_ams_arrow_right->DestroyChildren();
     m_simplebook_ams_right->Layout();
     m_simplebook_ams_left->Layout();
+    m_simplebook_ams_arrow_left->Layout();
+    m_simplebook_ams_arrow_right->Layout();
     m_simplebook_ams_right->Refresh();
     m_simplebook_ams_left->Refresh();
+    m_simplebook_ams_arrow_left->Refresh();
+    m_simplebook_ams_arrow_right->Refresh();
 
     for (auto it : m_ams_preview_list) {
         delete it.second;
@@ -605,10 +677,14 @@ void AMSControl::ClearAms() {
 
     m_left_page_index = 0;
     m_right_page_index = 0;
+    m_arrow_left_page_index = 0;
+    m_arrow_right_page_index = 0;
 
     m_ams_item_list.clear();
     m_sizer_prv_right->Clear();
     m_sizer_prv_left->Clear();
+    m_sizer_prv_arrow_left->Clear();
+    m_sizer_prv_arrow_right->Clear();
     m_item_ids = { {}, {} };
     pair_id.clear();
 }
@@ -634,7 +710,7 @@ void AMSControl::CreateAmsDoubleNozzle(const std::string &series_name, const std
             } else {
                 continue;
             }
-            
+
             AddAmsPreview(*ams_info, panel_pos);
             AddAms(*ams_info, panel_pos);
         }
@@ -709,11 +785,21 @@ void AMSControl::CreateAmsDoubleNozzle(const std::string &series_name, const std
         m_panel_prv_left->Hide();
         m_panel_prv_right->Hide();
     }
+    m_panel_prv_arrow_left->Hide();
+    m_panel_prv_arrow_right->Hide();
+    m_simplebook_ams_arrow_left->Hide();
+    m_simplebook_ams_arrow_right->Hide();
+
     m_simplebook_ams_left->SetSelection(0);
     m_simplebook_ams_right->SetSelection(0);
 
     m_down_road->UpdateLeft(2, findFirstMode(AMSPanelPos::LEFT_PANEL));
     m_down_road->UpdateRight(2, findFirstMode(AMSPanelPos::RIGHT_PANEL));
+
+
+    m_down_road->UpdateLeft(2, findFirstMode(AMSPanelPos::LEFT_PANEL));
+    m_down_road->UpdateRight(2, findFirstMode(AMSPanelPos::RIGHT_PANEL));
+    m_down_road->UpdateCenter(2, AMSRoadShowMode::AMS_ROAD_MODE_NONE);
 
     m_extruder->updateNozzleNum(2);
 
@@ -739,29 +825,38 @@ void AMSControl::CreateAmsSingleNozzle(const std::string &series_name, const std
 
     std::vector<int>m_item_nums{0,0};
     std::vector<AMSinfo> single_info;
-
+    std::vector<std::string> center_ids;
     //Freeze();
+    if (m_ams_mixed) {
+        m_sizer_ams_body->Show(m_sizer_ams_area_arrow_left, true);
+        m_sizer_ams_body->Show(m_sizer_ams_area_arrow_right, true);
+    } else {
+        m_sizer_ams_body->Show(m_sizer_ams_area_arrow_left, false);
+        m_sizer_ams_body->Show(m_sizer_ams_area_arrow_right, false);
+    }
 
     //add ams data
     for (auto ams_info = m_ams_info.begin(); ams_info != m_ams_info.end(); ams_info++) {
+        if (ams_info->ams_type == DevAmsType::ZMULTI_A || ams_info->ams_type == DevAmsType::ZMULTI_B) {
+            continue;
+        }
+
         auto panel_pos = ams_info->GetDefaultPanelPos(s_extruder_count_single);
+        if (m_ams_mixed && ams_info->ams_type == DevAmsType::AMS_LITE) {
+            panel_pos = AMSPanelPos::RIGHT_PANEL;
+        }
+
         if (ams_info->cans.size() == GENERIC_AMS_SLOT_NUM) {
             m_item_ids[DEPUTY_EXTRUDER_ID].push_back(ams_info->ams_id);
             AddAmsPreview(*ams_info, panel_pos);
             AddAms(*ams_info, panel_pos);
+            if (m_ams_mixed && ams_info->ams_type == DevAmsType::AMS_LITE) center_ids.emplace_back(ams_info->ams_id);
         }
         else if (ams_info->cans.size() == 1) {
             m_item_ids[DEPUTY_EXTRUDER_ID].push_back(ams_info->ams_id);
             AddAmsPreview(*ams_info, panel_pos);
             AddAms(*ams_info, panel_pos);
         }
-    }
-    if (single_info.size() > 0){
-        m_item_ids[DEPUTY_EXTRUDER_ID].push_back(single_info[0].ams_id);
-        m_item_nums[DEPUTY_EXTRUDER_ID]++;
-        AddAms(single_info, series_name, printer_type, AMSPanelPos::LEFT_PANEL);
-        AddAmsPreview(single_info, AMSPanelPos::LEFT_PANEL);
-        single_info.clear();
     }
 
     // data ext data
@@ -770,10 +865,27 @@ void AMSControl::CreateAmsSingleNozzle(const std::string &series_name, const std
         return;
     }
 
-    single_info.push_back(m_ext_info[0]);
-    m_item_ids[MAIN_EXTRUDER_ID].push_back(single_info[0].ams_id);
-    AddAms(single_info, series_name, printer_type, AMSPanelPos::RIGHT_PANEL);
-    AddAmsPreview(single_info, AMSPanelPos::RIGHT_PANEL);
+    if (m_ams_mixed) {
+        AddAmsPreview(m_ext_info[0], AMSPanelPos::RIGHT_PANEL);
+        AddAms(m_ext_info[0], AMSPanelPos::RIGHT_PANEL);
+    } else {
+        for (const auto &info : m_ext_info) {
+            single_info.push_back(info);
+            if (single_info.size() == 2) {
+                AddAms(single_info, series_name, printer_type, AMSPanelPos::RIGHT_PANEL);
+                AddAmsPreview(single_info, AMSPanelPos::RIGHT_PANEL);
+                pair_id.push_back(std::make_pair(single_info[0].ams_id, single_info[1].ams_id));
+                single_info.clear();
+            }
+        }
+
+        if (single_info.size() > 0) {
+            AddAms(single_info, series_name, printer_type, AMSPanelPos::RIGHT_PANEL);
+            AddAmsPreview(single_info, AMSPanelPos::RIGHT_PANEL);
+            single_info.clear();
+        }
+    }
+
     auto left_init_mode = findFirstMode(AMSPanelPos::LEFT_PANEL);
     auto right_init_mode = findFirstMode(AMSPanelPos::RIGHT_PANEL);
 
@@ -784,14 +896,41 @@ void AMSControl::CreateAmsSingleNozzle(const std::string &series_name, const std
         m_panel_prv_left->Hide();
     }
 
-    if (right_init_mode != AMSRoadShowMode::AMS_ROAD_MODE_NONE && !m_ams_info.empty()) {
+    if (m_panel_prv_right->GetChildren().size() > 1) {
         m_panel_prv_right->Layout();
         m_panel_prv_right->Show();
     } else {
         m_panel_prv_right->Hide();
     }
 
-    if (m_ams_info.size() > 0){
+    m_panel_prv_arrow_left->Hide();
+    m_panel_prv_arrow_right->Hide();
+
+    // ams pro + lite
+    if (m_ams_mixed) {
+        m_sizer_prv_left->Layout();
+        m_sizer_prv_arrow_left->Layout();
+        m_sizer_prv_arrow_right->Layout();
+
+        m_panel_prv_left->Show();
+        m_panel_prv_arrow_left->Show();
+        m_panel_prv_arrow_right->Show();
+
+        m_simplebook_ams_left->Show();
+        m_simplebook_ams_right->Hide();
+        m_simplebook_ams_arrow_left->Show();
+        m_simplebook_ams_arrow_right->Show();
+
+        m_simplebook_ams_left->SetSelection(0);
+        m_simplebook_ams_arrow_left->SetSelection(0);
+        m_simplebook_ams_arrow_right->SetSelection(0);
+
+        m_down_road->UpdateLeft(1, left_init_mode);
+        m_down_road->UpdateRight(1, AMSRoadShowMode::AMS_ROAD_MODE_ARROW);
+        m_down_road->UpdateCenter(1, AMSRoadShowMode::AMS_ROAD_MODE_ARROW);
+    }
+    // ams pro or lite
+    else if (m_ams_info.size() > 0) {
         m_simplebook_ams_left->Show();
         m_simplebook_ams_right->Show();
         m_simplebook_ams_left->SetSelection(0);
@@ -806,10 +945,12 @@ void AMSControl::CreateAmsSingleNozzle(const std::string &series_name, const std
         m_simplebook_ams_right->SetSelection(0);
         m_down_road->UpdateLeft(1, left_init_mode);
         m_down_road->UpdateRight(1, right_init_mode);
+        m_down_road->UpdateCenter(1, AMSRoadShowMode::AMS_ROAD_MODE_NONE);
     }
     m_current_show_ams_left = m_item_ids[DEPUTY_EXTRUDER_ID].size() > 0 ? m_item_ids[DEPUTY_EXTRUDER_ID][0] : "";
     m_current_show_ams_right = m_item_ids[MAIN_EXTRUDER_ID].size() > 0 ? m_item_ids[MAIN_EXTRUDER_ID][0] : "";
-    m_current_ams = "";
+    m_current_show_ams_center = center_ids.size() > 0 ? center_ids[0] : "";
+    UpdateAmsPreviewSelection();
 
     m_down_road->UpdatePassRoad(AMSPanelPos::LEFT_PANEL, -1, AMSPassRoadSTEP::AMS_ROAD_STEP_NONE);
     m_down_road->UpdatePassRoad(AMSPanelPos::RIGHT_PANEL, -1, AMSPassRoadSTEP::AMS_ROAD_STEP_NONE);
@@ -825,6 +966,7 @@ void AMSControl::CreateAmsSingleNozzle(const std::string &series_name, const std
 
 void AMSControl::Reset()
 {
+    m_ams_mixed = false;
     m_ams_info.clear();
     m_ext_info.clear();
     m_dev_id.clear();
@@ -889,27 +1031,6 @@ void AMSControl::show_vams_kn_value(bool show)
     //m_vams_lib->show_kn_value(show);
 }
 
-void AMSControl::UpdateAmsDryControl(MachineObject* obj)
-{
-    if (!m_ams_dry_ctr_win->IsShown()) {
-        return;
-    }
-
-    if (!obj || !obj->GetFilaSystem()) {
-        m_ams_dry_ctr_win->Close();
-        return;
-    }
-
-    std::weak_ptr<DevFilaSystem> weak_fila_system = obj->GetFilaSystem();
-    
-    if (auto locaked_fila_system = weak_fila_system.lock()) {
-        m_ams_dry_ctr_win->update(locaked_fila_system, obj);
-    } else {
-        m_ams_dry_ctr_win->Close();
-        return;
-    }
-}
-
 void AMSControl::UpdateAms(const std::string   &series_name,
                            const std::string   &printer_type,
                            std::vector<AMSinfo> ams_info,
@@ -920,6 +1041,10 @@ void AMSControl::UpdateAms(const std::string   &series_name,
                            bool                 is_reset,
                            bool                 test)
 {
+    if (!IsShown()) {
+        return;
+    };
+
     if (!test){
         // update item
         bool fresh = false;
@@ -943,6 +1068,7 @@ void AMSControl::UpdateAms(const std::string   &series_name,
 
         m_ams_info.clear();
         m_ams_info = ams_info;
+        m_ams_mixed = IsAmsMixed(ams_info);
         m_total_ext_count = data.GetTotalExtderCount();
         m_ext_info.clear();
         m_ext_info = ext_info;
@@ -966,7 +1092,7 @@ void AMSControl::UpdateAms(const std::string   &series_name,
             }
             std::string ams_id = ams_item.second->get_ams_id();
             AmsItem* cans = ams_item.second;
-            if (cans->get_ams_id() == std::to_string(VIRTUAL_TRAY_MAIN_ID) || cans->get_ams_id() == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
+            if (obj && obj->GetFilaSystem()->IsVirtualTrayId(ams_id)) {
                 for (auto ifo : m_ext_info) {
                     if (ifo.ams_id == ams_id) {
                         cans->Update(ifo);
@@ -983,6 +1109,17 @@ void AMSControl::UpdateAms(const std::string   &series_name,
                 }
             }
         }
+
+        // 2D mode (laser/cut) makes every spool view-only: show the eye icon and
+        // route clicks to the read-only filament dialog.
+        const bool view_only = obj && obj->GetInfo() && !obj->GetInfo()->IsFdmMode();
+        for (auto ams_item : m_ams_item_list) {
+            if (ams_item.second == nullptr) { continue; }
+            for (auto lib_it : ams_item.second->get_can_lib_list()) {
+                if (lib_it.second) { lib_it.second->set_view_only(view_only); }
+            }
+        }
+
 
         for (auto ams_prv : m_ams_preview_list) {
             std::string id = ams_prv.second->get_ams_id();
@@ -1062,8 +1199,27 @@ void AMSControl::AddAmsPreview(AMSinfo info, AMSPanelPos pos)
 
     if (pos == AMSPanelPos::RIGHT_PANEL)
     {
-        ams_prv = new AMSPreview(m_panel_prv_right, wxID_ANY, info);
-        m_sizer_prv_right->Add(ams_prv, 0, wxALIGN_CENTER | wxLEFT, FromDIP(6));
+        if(m_ams_mixed)
+        {
+            if(info.ams_type == DevAmsType::AMS_LITE)
+            {
+                ams_prv = new AMSPreview(m_panel_prv_arrow_left, wxID_ANY, info);
+                m_sizer_prv_arrow_left->Add(ams_prv, 0, wxALIGN_CENTER | wxLEFT, FromDIP(6));
+            }
+            else if(info.ams_type == DevAmsType::EXT_SPOOL)
+            {
+                ams_prv = new AMSPreview(m_panel_prv_arrow_right, wxID_ANY, info);
+                m_sizer_prv_arrow_right->Add(ams_prv, 0, wxALIGN_CENTER | wxLEFT, FromDIP(6));
+            }
+            else{
+                ams_prv = new AMSPreview(m_panel_prv_left, wxID_ANY, info);
+                m_sizer_prv_left->Add(ams_prv, 0, wxALIGN_CENTER | wxLEFT, FromDIP(6));
+            }
+        }
+        else{
+            ams_prv = new AMSPreview(m_panel_prv_right, wxID_ANY, info);
+            m_sizer_prv_right->Add(ams_prv, 0, wxALIGN_CENTER | wxLEFT, FromDIP(6));
+        }
     }
     else if (pos == AMSPanelPos::LEFT_PANEL)
     {
@@ -1092,6 +1248,41 @@ void AMSControl::createAms(wxSimplebook* parent, int& idx, AMSinfo info, AMSPane
 AMSRoadShowMode AMSControl::findFirstMode(AMSPanelPos pos) {
     auto init_mode = AMSRoadShowMode::AMS_ROAD_MODE_NONE;
     const bool fila_switch_installed = isFilaSwitchInstalled();
+
+    if (m_ams_mixed && pos == AMSPanelPos::LEFT_PANEL ) {
+        auto &item_ids = m_item_ids[DEPUTY_EXTRUDER_ID];
+
+        for (auto &ams_id : item_ids) {
+            auto item = m_ams_item_list.find(ams_id);
+
+            if (ams_id.empty() || item == m_ams_item_list.end()) continue;
+
+            if (item->second->get_ams_model() == DevAmsType::AMS_LITE || (item->second->get_ams_model() == DevAmsType::EXT_SPOOL && item->second->get_ext_type() == LITE_EXT)) {
+                continue;
+            }
+
+            if (fila_switch_installed && item->second->get_ams_model() == DevAmsType::EXT_SPOOL) {
+                continue;
+            }
+
+            if (item->second->get_can_count() == GENERIC_AMS_SLOT_NUM)
+                return AMSRoadShowMode::AMS_ROAD_MODE_FOUR;
+            else {
+                for (auto ids : pair_id) {
+                    if (ids.first == ams_id || ids.second == ams_id) {
+                        AMSRoadShowMode replaced = AMSRoadShowMode::AMS_ROAD_MODE_DOUBLE;
+                        if (GetExtPairedDoubleMode(ams_id, pos, replaced)) {
+                            return replaced;
+                        }
+                        return AMSRoadShowMode::AMS_ROAD_MODE_DOUBLE;
+                    }
+                }
+                if (item->second->get_ams_model() == DevAmsType::N3S) return AMSRoadShowMode::AMS_ROAD_MODE_SINGLE_N3S;
+                return AMSRoadShowMode::AMS_ROAD_MODE_SINGLE;
+            }
+        }
+        return init_mode;
+    }
 
     for (const auto& [idx, ams_item] : m_ams_item_list) {
         if (ams_item->get_panel_pos() != pos) continue;
@@ -1174,13 +1365,28 @@ void AMSControl::AddAms(AMSinfo info, AMSPanelPos pos)
         }
     }
     else if (m_total_ext_count == 1){
-        createAms(m_simplebook_ams_left, m_left_page_index, info, AMSPanelPos::LEFT_PANEL);
+        if(m_ams_mixed ) {
+            if(info.ams_type == DevAmsType::AMS_LITE)
+                createAms(m_simplebook_ams_arrow_left, m_arrow_left_page_index, info, AMSPanelPos::LEFT_PANEL);
+            else if (info.ams_type == DevAmsType::EXT_SPOOL)
+                createAms(m_simplebook_ams_arrow_right, m_arrow_right_page_index, info, AMSPanelPos::RIGHT_PANEL);
+            else
+                createAms(m_simplebook_ams_left, m_left_page_index, info, AMSPanelPos::LEFT_PANEL);
+        } else {
+            createAms(m_simplebook_ams_left, m_left_page_index, info, AMSPanelPos::LEFT_PANEL);
+        }
     }
     m_simplebook_ams_left->Layout();
     m_simplebook_ams_right->Layout();
+    m_simplebook_ams_arrow_left->Layout();
+    m_simplebook_ams_arrow_right->Layout();
+
     m_simplebook_ams_left->Refresh();
     m_simplebook_ams_right->Refresh();
+    m_simplebook_ams_arrow_left->Refresh();
+    m_simplebook_ams_arrow_right->Refresh();
 
+    m_item_ids[(int)pos].push_back(info.ams_id);
 }
 
 //void AMSControl::AddExtraAms(AMSinfo info)
@@ -1232,7 +1438,6 @@ void AMSControl::AddAms(std::vector<AMSinfo> single_info,
     m_simplebook_ams_right->Refresh();
 
     for (const auto& info : single_info) {
-        m_item_ids[(int)pos].push_back(info.ams_id);
         m_item_ids[(int)pos].push_back(info.ams_id);
     }
 }
@@ -1311,6 +1516,10 @@ void AMSControl::SwitchAms(std::string ams_id)
         return;
     }
 
+    if (m_ams_mixed && ams_id == m_current_show_ams_center) {
+        return;
+    }
+
     const auto& iter = m_ams_item_list.find(ams_id);
     if (iter == m_ams_item_list.end()) {
         return;
@@ -1367,18 +1576,29 @@ void AMSControl::SwitchAms(std::string ams_id)
         const bool hide_ext_road = fila_switch_installed && effective_item->get_ams_model() == DevAmsType::EXT_SPOOL;
 
         if (effective_item->get_can_count() == GENERIC_AMS_SLOT_NUM) {
-            AMSRoadShowMode mode;
-            if (effective_item->get_ams_model() == DevAmsType::AMS_LITE) {
-                mode = AMSRoadShowMode::AMS_ROAD_MODE_AMS_LITE;
+            if (m_ams_mixed) {
+                if (effective_item->get_ams_model() == DevAmsType::AMS_LITE) {
+                    m_down_road->UpdateCenter(m_total_ext_count, AMSRoadShowMode::AMS_ROAD_MODE_ARROW);
+                } else if (effective_item->get_ams_model() == DevAmsType::EXT_SPOOL) {
+                    AMSRoadShowMode mode = hide_ext_road ? AMSRoadShowMode::AMS_ROAD_MODE_NONE : AMSRoadShowMode::AMS_ROAD_MODE_ARROW;
+                    m_down_road->UpdateRight(m_total_ext_count, mode);
+                } else {
+                    m_down_road->UpdateLeft(m_total_ext_count, AMSRoadShowMode::AMS_ROAD_MODE_FOUR);
+                }
             } else {
-                mode = AMSRoadShowMode::AMS_ROAD_MODE_FOUR;
-            }
-            if (hide_ext_road) mode = AMSRoadShowMode::AMS_ROAD_MODE_NONE;
+                AMSRoadShowMode mode;
+                if (effective_item->get_ams_model() == DevAmsType::AMS_LITE) {
+                    mode = AMSRoadShowMode::AMS_ROAD_MODE_AMS_LITE;
+                } else {
+                    mode = AMSRoadShowMode::AMS_ROAD_MODE_FOUR;
+                }
+                if (hide_ext_road) mode = AMSRoadShowMode::AMS_ROAD_MODE_NONE;
 
-            if (panel_pos == AMSPanelPos::LEFT_PANEL) {
-                m_down_road->UpdateLeft(m_total_ext_count, mode);
-            } else {
-                m_down_road->UpdateRight(m_total_ext_count, mode);
+                if (panel_pos == AMSPanelPos::LEFT_PANEL) {
+                    m_down_road->UpdateLeft(m_total_ext_count, mode);
+                } else {
+                    m_down_road->UpdateRight(m_total_ext_count, mode);
+                }
             }
         } else {
             AMSRoadShowMode mode = AMSRoadShowMode::AMS_ROAD_MODE_SINGLE;
@@ -1433,12 +1653,12 @@ bool AMSControl::Enable(bool enable)
         item->Enable(enable);
     }
 
-    m_button_extruder_feed->Enable(enable);
-    m_button_extruder_back->Enable(enable);
-    m_button_auto_refill->Enable(enable);
-    m_button_ams_setting->Enable(enable);
+    if (m_button_extruder_feed) m_button_extruder_feed->Enable(enable);
+    if (m_button_extruder_back) m_button_extruder_back->Enable(enable);
+    if (m_button_auto_refill) m_button_auto_refill->Enable(enable);
+    if (m_button_ams_setting) m_button_ams_setting->Enable(enable);
 
-    m_filament_load_step->Enable(enable);
+    if (m_filament_load_step) m_filament_load_step->Enable(enable);
     return wxWindow::Enable(enable);
 }
 
@@ -1469,13 +1689,13 @@ void AMSControl::SetAmsStep(std::string ams_id, std::string canid, int extruder_
     try {
         can_index = atoi(canid.c_str());
     } catch (const std::exception& e) {
-        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << "[dev][error] e=:" << e.what();
+        BOOST_LOG_TRIVIAL(error) << "[dev][error] e=:" << e.what();
         return;
     }
 
     bool in_same_page = ams->IsShown() && (ams->get_parent_book_index() == ams->get_parent_book()->GetSelection());/*ams->IsShown() maybe wrong*/
-    const auto& pos = ams->get_panel_pos();
-    const auto& left = (pos == AMSPanelPos::LEFT_PANEL);
+    auto pos = ams->get_panel_pos();
+    bool left = (pos == AMSPanelPos::LEFT_PANEL);
     const auto& model = ams->get_ams_model();
     auto length = -1;
     auto in_pair = IsInSlotPair(ams_id);
@@ -1523,6 +1743,19 @@ void AMSControl::SetAmsStep(std::string ams_id, std::string canid, int extruder_
             } else {
                 length = left ? 129 : 145;
             }
+        }
+    }
+
+    if (m_ams_mixed) {
+        if (model == DevAmsType::EXT_SPOOL) {
+            length = 249;
+            in_same_page = true;
+        } else if (model == DevAmsType::AMS_LITE) {
+            length = 206;
+            in_same_page = true;
+            // AMS_LITE_MIXED on the right
+            left = false;
+            pos = AMSPanelPos::RIGHT_PANEL;
         }
     }
 
@@ -1597,7 +1830,7 @@ void AMSControl::on_filament_load(wxCommandEvent &event)
     const auto& filament_id = get_filament_id(m_current_ams, GetCurrentCan(m_current_ams));
     if (filament_id.empty())
     {
-        MessageDialog msg_dlg(nullptr, _L("Filament type is unknown which is required to perform this action. Please set target filament's informations."),
+        MessageDialog msg_dlg(nullptr, _L("Filament type is unknown which is required to perform this action. Please set target filament's information."),
                               wxEmptyString, wxICON_WARNING | wxOK);
         msg_dlg.ShowModal();
         return;

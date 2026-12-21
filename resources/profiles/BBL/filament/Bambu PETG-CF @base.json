@@ -24,7 +24,7 @@
         "0"
     ],
     "filament_cost": [
-        "34.99"
+        "31.99"
     ],
     "filament_density": [
         "1.25"
@@ -38,16 +38,22 @@
     "filament_type": [
         "PETG-CF"
     ],
-    "filament_metal_stickiness": [
-        "High"
-    ],
     "filament_vendor": [
         "Bambu Lab"
+    ],
+    "fins_extrude_safe_temp": [
+        "74"
     ],
     "hot_plate_temp": [
         "70"
     ],
     "hot_plate_temp_initial_layer": [
+        "70"
+    ],
+    "effect_plate_temp": [
+        "70"
+    ],
+    "effect_plate_temp_initial_layer": [
         "70"
     ],
     "impact_strength_z": [
@@ -72,7 +78,7 @@
         "6"
     ],
     "temperature_vitrification": [
-        "70"
+        "55"
     ],
     "textured_plate_temp": [
         "70"
