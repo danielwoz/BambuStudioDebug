@@ -9,9 +9,14 @@
 #   probe_genuine.sh <dev_id> <ip> <access_code> [genuine.so] [command_json]
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$HERE/../../.." && pwd)"
+AGENT_VER="$(sed -n 's/^#define BAMBU_NETWORK_AGENT_VERSION *"\([^"]*\)".*/\1/p' "$REPO_ROOT/src/slic3r/Utils/bambu_networking.hpp" | head -1)"
+SLICER_VER="$(sed -n 's/^set(SLIC3R_VERSION "\([^"]*\)").*/\1/p' "$REPO_ROOT/version.inc" | head -1)"
+APP_PREFIX="${SLICER_VER:0:8}"
 DEV="${1:?dev_id}"; IP="${2:?ip}"; CODE="${3:?access_code}"
-SO="${4:-$HOME/.cache/bambu_extract_d/plugins/02.07.01.51/libbambu_networking.so}"
+SO="${4:-$HOME/.cache/bambu_extract_d/plugins/${AGENT_VER}/libbambu_networking.so}"
 CMD="${5:-{\"pushing\":{\"sequence_id\":\"0\",\"command\":\"pushall\"}}}"
+if [[ ! -f "$SO" ]]; then echo "[probe] ERROR: genuine plugin not found: $SO (expected $AGENT_VER; pass path as 4th arg)" >&2; exit 1; fi
 
 WORK="$(mktemp -d /tmp/abi_probe.XXXXXX)"
 LOG="$WORK/abi_capture.jsonl"
@@ -21,6 +26,8 @@ mkdir -p "$WORK/cfg"
 
 echo "[probe] driving GENUINE plugin ($SO) -> printer $IP; command: $CMD"
 ABI_TAP_LOG="$LOG" LD_PRELOAD="$WORK/abi_tap.so" \
+  BAMBU_CERT_DIR="${BAMBU_CERT_DIR:-$REPO_ROOT/resources/cert}" \
+  BAMBU_EXPECTED_PLUGIN_PREFIX="${BAMBU_EXPECTED_PLUGIN_PREFIX:-$APP_PREFIX}" \
   timeout 45 "$WORK/probe" "$SO" "$WORK/cfg" "$DEV" "$IP" "$CODE" "$CMD" 2>&1 \
   | grep -viE 'open bamboo' || true
 

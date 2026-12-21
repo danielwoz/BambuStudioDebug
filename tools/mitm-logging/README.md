@@ -21,6 +21,11 @@ open-bamboo-networking (OBN) wire-compliance harness. Full design:
 - `ftps_relay.py` — implicit-FTPS relay for `:990` (control + PASV data). (FTPS)
 - `ctrl_relay.py` — native CTRL tunnel relay for `:6000`. (CTRL)
 - `capture.sh` — HTTPS orchestrator (shim + mitmdump + slicer).
+- `socklog/` — LD_PRELOAD socket tracer for the genuine plugin's raw UDP/TCP
+  flows (TUTK/IOTC camera). (`socklog`)
+- `capture_tutk.sh` — orchestrator for the camera capture (socklog + slicer).
+- `tutk_decode.py` / `import_tutk_flow.py` — decode a socklog/pcap TUTK session
+  into an anonymized `tutk_camera` fixture.
 - `import_flow.py` — folds any capture log into an anonymized `flow.json`.
 
 ## Protocol -> flow

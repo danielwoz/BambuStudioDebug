@@ -186,6 +186,8 @@ std::string pp_json(const PrintParams& p) {
     add("task_ext_change_assist", p.task_ext_change_assist ? "true" : "false", false, f);
     add("try_emmc_print", p.try_emmc_print ? "true" : "false", false, f);
     add("svc_context", p.svc_context, true, f);
+    add("slicer_uid", p.slicer_uid, true, f);
+    add("queue_plate_id", p.queue_plate_id, true, f);
     o += "}";
     return o;
 }
@@ -203,7 +205,7 @@ int         (*r_send_message_to_printer)(void*, std::string, std::string, int, i
 int         (*r_start_print)(void*, PrintParams, OnUpdateStatusFn, WasCancelledFn, OnWaitFn) = nullptr;
 int         (*r_start_local_print_with_record)(void*, PrintParams, OnUpdateStatusFn, WasCancelledFn, OnWaitFn) = nullptr;
 int         (*r_start_local_print)(void*, PrintParams, OnUpdateStatusFn, WasCancelledFn) = nullptr;
-int         (*r_bind)(void*, std::string, std::string, std::string, std::string, bool, OnUpdateStatusFn) = nullptr;
+int         (*r_bind)(void*, std::string, std::string, std::string, std::string, std::string, bool, OnUpdateStatusFn) = nullptr;
 int         (*r_set_on_message_fn)(void*, OnMessageFn) = nullptr;
 int         (*r_set_on_local_message_fn)(void*, OnMessageFn) = nullptr;
 int         (*r_set_on_user_message_fn)(void*, OnMessageFn) = nullptr;
@@ -312,11 +314,11 @@ int w_start_local_print(void* a, PrintParams p, OnUpdateStatusFn u, WasCancelled
     emit("start_local_print", { {"params", pp_json(p), false} });
     return r_start_local_print(a, p, u, c);
 }
-int w_bind(void* a, std::string dev_ip, std::string dev_id, std::string sec_link,
-           std::string tz, bool improved, OnUpdateStatusFn u) {
-    emit("bind", { S("dev_ip", dev_ip), S("dev_id", dev_id),
+int w_bind(void* a, std::string dev_ip, std::string dev_id, std::string dev_model,
+           std::string sec_link, std::string tz, bool improved, OnUpdateStatusFn u) {
+    emit("bind", { S("dev_ip", dev_ip), S("dev_id", dev_id), S("dev_model", dev_model),
                    S("sec_link", sec_link), S("timezone", tz), B("improved", improved) });
-    return r_bind(a, dev_ip, dev_id, sec_link, tz, improved, u);
+    return r_bind(a, dev_ip, dev_id, dev_model, sec_link, tz, improved, u);
 }
 
 // --- inbound report path ---------------------------------------------------

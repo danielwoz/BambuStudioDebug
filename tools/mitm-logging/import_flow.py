@@ -76,7 +76,7 @@ def is_client_id_header(name):
 # ---------------------------------------------------------------------------
 
 # Real dotted-quad IPs only: octets 0-255 with no leading zeros, so version
-# strings like 02.07.00.50 (leading-zero octets) are not mistaken for IPs.
+# strings like 02.09.02.50 (leading-zero octets) are not mistaken for IPs.
 _OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
 IP_RE = re.compile(r"\b" + _OCTET + r"(?:\." + _OCTET + r"){3}\b")
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
@@ -550,7 +550,7 @@ def _synth_task_rec(body):
     """A synthetic POST /my/task record (canonical identity headers) so the
     HTTP-oriented step builder works from an abi-only capture."""
     hdrs = [["Host", "api.bambulab.com"],
-            ["User-Agent", "bambu_network_agent/02.07.00.50"],
+            ["User-Agent", "bambu_network_agent/02.09.02.50"],
             ["X-BBL-Client-ID", "<dynamic>"], ["X-BBL-Device-ID", "<dynamic>"],
             ["Authorization", "Bearer <tok>"], ["Content-Type", "application/json"]]
     return {"_proto": "http", "method": "POST",
@@ -1151,8 +1151,8 @@ def recognize_lan_print(recs, args):
 def base_meta(args, flow, channel, model, extra=None):
     meta = {
         "os": args.os or "linux",
-        "network_plugin_version": args.net_ver or "02.07.00.50",
-        "slicer_client_version": args.client_ver or "02.07.00.55",
+        "network_plugin_version": args.net_ver or "02.09.02.50",
+        "slicer_client_version": args.client_ver or "02.09.02.65",
         "channel": args.channel if args.channel and args.channel != "unknown" else channel,
         "printer_model": model,
         "flow": flow,
@@ -1186,13 +1186,13 @@ CANON_IDENTITY = {
               "X-BBL-Agent-Version", "X-BBL-Executable-info", "X-BBL-Agent-OS-Type",
               "X-BBL-Executable-Env", "accept", "Authorization", "Content-Type"],
     "values": {"Host": "api.bambulab.com",
-               "User-Agent": "bambu_network_agent/02.07.00.50",
+               "User-Agent": "bambu_network_agent/02.09.02.50",
                "X-BBL-Client-ID": "<dynamic:slicer:{user_id}:{hex4}>",
                "X-BBL-Client-Name": "BambuStudio", "X-BBL-Client-Type": "slicer",
-               "X-BBL-Client-Version": "02.07.00.55",
+               "X-BBL-Client-Version": "02.09.02.65",
                "X-BBL-Device-ID": "<dynamic:install-uuid>", "X-BBL-Language": "en-US",
                "X-BBL-OS-Type": "linux", "X-BBL-OS-Version": "5.15.0",
-               "X-BBL-Agent-Version": "02.07.00.50", "X-BBL-Executable-info": "{}",
+               "X-BBL-Agent-Version": "02.09.02.50", "X-BBL-Executable-info": "{}",
                "X-BBL-Agent-OS-Type": "linux", "X-BBL-Executable-Env": "false",
                "accept": "application/json",
                "Authorization": "<dynamic:Bearer access_token>",
@@ -1207,8 +1207,8 @@ def build_http_fixture(recs, args, steps, vars_, defaults):
     if not recs:
         # abi-only capture (no HTTP): canonical identity block + meta.
         meta = {"os": args.os or "linux",
-                "network_plugin_version": args.net_ver or "02.07.00.50",
-                "slicer_client_version": args.client_ver or "02.07.00.55",
+                "network_plugin_version": args.net_ver or "02.09.02.50",
+                "slicer_client_version": args.client_ver or "02.09.02.65",
                 "channel": args.channel, "printer_model": args.model,
                 "flow": defaults.get("flow", args.flow), "source": "BambuStudio"}
         if defaults.get("_driver_source"):

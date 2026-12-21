@@ -228,7 +228,11 @@ The one-time-integrity timing is the crux: an immediate patch trips it; a patch
 armed after init does not. Prereqs to load the genuine plugin under a self-built
 Studio: `app.ignore_module_cert=1` in `BambuStudio.conf` (skip the same-publisher
 module-signature check) and a plugin whose version family matches Studio's
-`SLIC3R_VERSION` first 8 chars (`02.07.01`).
+`SLIC3R_VERSION` first 8 chars (`02.09.02` for Studio `02.09.02.65`, genuine
+plugin `02.09.02.50`). Studio also calls
+`set_cert_file(<resources>/cert, "slicer_base64.cer")` at startup; headless
+probes must pass that folder/file too, or the plugin reports
+`certs/app_cert.pem No such file or directory` and LAN connect fails.
 `import_flow.py --flow device_command` folds the report in as `captured_reports`
 context while the outbound command stays the harness assertion. See
 `tools/mitm-logging/abi_tap/README.md`.
@@ -286,7 +290,7 @@ harness's `body_builder`/`ftp_file_md5` path.
 ```json
 {"method":"POST","path":"/v1/user-service/user/ticket/AJR7H7",
  "query":"/v1/user-service/user/ticket/AJR7H7",
- "headers":[["Host","api.bambulab.com"],["User-Agent","bambu_network_agent/02.07.00.50"], ...],
+ "headers":[["Host","api.bambulab.com"],["User-Agent","bambu_network_agent/02.09.02.50"], ...],
  "blen":19,"body":"{\"ticket\":\"AJR7H7\"}","status":200}
 ```
 
@@ -385,7 +389,7 @@ import_flow.py ./session-dir --flow hybrid_print --channel cloud_lan --model h2s
 | bearer token | `<dynamic:Bearer access_token>` |
 | install/device UUID | `<dynamic:install-uuid>` |
 
-Version strings (`02.07.00.50`) are preserved — the IP rule only matches real
+Version strings (`02.09.02.50`) are preserved — the IP rule only matches real
 dotted-quads (octets 0-255, no leading zeros), so it never mangles a version.
 
 ---
@@ -446,8 +450,12 @@ the genuine trace you captured — the exact thing to fix in OBN.
 
 ## 5. Verification status
 
-All five protocols verified on Linux; each generated fixture is accepted by
-`wire_compliance_test` (`WIRE-COMPLIANCE OK`):
+The protocol table below was verified against the genuine `02.07.01.51` plugin.
+For BambuStudio `v02.09.02.65` the genuine plugin is `02.09.02.50`: the LAN
+connect/status path, headless probe and ABI tap were re-verified on `02.09.02.50`
+(H2D/H2S/A1 `pushall`), while the cloud-MQTT pin-patch rows remain scoped to
+`02.07.01.51` and need re-validation on `02.09.02.50`. Each generated fixture is
+accepted by `wire_compliance_test` (`WIRE-COMPLIANCE OK`):
 
 | Protocol / flow | Verified against | Result |
 |-----------------|------------------|--------|

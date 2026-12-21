@@ -36,12 +36,15 @@ ONLY=""
 SUPPORTED=(
   v02.03.00.70 v02.03.01.51 v02.04.00.70 v02.05.01.58 v02.05.02.51 v02.05.03.62
   v02.06.00.51 v02.06.01.55 v02.07.00.55 v02.07.01.62 v02.08.00.50 v02.08.01.55
+  v02.09.02.65
 )
 
 # Paths that make up the additive graft (relative to repo root).
 GRAFT_PATHS=(
   tools/mitm-logging
   docs/MITM_LOGGING.md
+  docs/MITM_TAMPER_VERDICT.md
+  docs/SOCKLOG_LISTENER.md
   docs/RELEASES.md
   .github/workflows/release-mitm.yml
 )
@@ -55,9 +58,22 @@ read -r -d '' GITIGNORE_BLOCK <<'EOF' || true
 mitm-captures/
 fixture-skeletons/
 tools/mitm-logging/mitm_redirect.so
+tools/mitm-logging/pin_bypass.so
+tools/mitm-logging/conn_origin_trace.so
+tools/mitm-logging/abi_tap/abi_tap.so
+tools/mitm-logging/abi_tap/stub_plugin.so
+tools/mitm-logging/abi_tap/probe
 tools/mitm-logging/relay_cert.pem
 tools/mitm-logging/relay_key.pem
 __pycache__/
+tools/mitm-logging/alert_trace.so
+# all locally-built LD_PRELOAD diagnostics are build artifacts, never committed
+tools/mitm-logging/*.so
+tools/mitm-logging/abi_tap/*.so
+tools/mitm-logging/socklog/*.so
+tools/mitm-logging/pin_patch.so
+tools/mitm-logging/bambusource_tap/*.so
+tools/mitm-logging/bambusource_tap/libBambuSource*.so
 EOF
 
 log() { printf '[backport] %s\n' "$*"; }
@@ -98,7 +114,7 @@ graft_one() {
 
   # Conflict pre-check: the graft paths must NOT already exist on the tag.
   local pre
-  pre="$(git ls-tree -r --name-only "$tag" -- tools/mitm-logging docs/MITM_LOGGING.md .github/workflows/release-mitm.yml 2>/dev/null || true)"
+  pre="$(git ls-tree -r --name-only "$tag" -- tools/mitm-logging docs/MITM_LOGGING.md docs/MITM_TAMPER_VERDICT.md docs/SOCKLOG_LISTENER.md docs/RELEASES.md .github/workflows/release-mitm.yml 2>/dev/null || true)"
   if [[ -n "$pre" ]]; then
     log "WARN ${tag}: graft paths already present on tag (potential conflict):"
     printf '   %s\n' $pre
@@ -142,10 +158,11 @@ graft_one() {
   git -C "$wt" -c user.name="danielwoz" -c user.email="danielwoz@gmail.com" \
     commit -q -m "Add Linux MITM wire-capture tooling for BambuStudio ${ver}
 
-Additive graft of tools/mitm-logging + docs/MITM_LOGGING.md + the
-release-mitm.yml workflow onto the ${tag} release tree (no BambuStudio source
-touched). Other CI workflows are stripped so a debug-* tag push only runs the
-tooling-release workflow." || log "note: nothing to commit for ${tag} (already grafted)"
+Additive graft of tools/mitm-logging + docs/MITM_LOGGING.md,
+docs/MITM_TAMPER_VERDICT.md, docs/SOCKLOG_LISTENER.md, docs/RELEASES.md and
+the release-mitm.yml workflow onto the ${tag} release tree (no BambuStudio
+source touched). Other CI workflows are stripped so a debug-* tag push only runs
+the tooling-release workflow." || log "note: nothing to commit for ${tag} (already grafted)"
 
   git -C "$wt" tag -f "$dtag" >/dev/null
 
