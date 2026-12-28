@@ -26,6 +26,9 @@ open-bamboo-networking (OBN) wire-compliance harness. Full design:
 - `capture_tutk.sh` — orchestrator for the camera capture (socklog + slicer).
 - `tutk_decode.py` / `import_tutk_flow.py` — decode a socklog/pcap TUTK session
   into an anonymized `tutk_camera` fixture.
+- `windows/` — Windows capture path for BambuStudioDebug on the Windows build VM
+  (`capture_proxy.py`, `win_capture.ps1`, `capture_windows.sh`; see
+  `windows/README.md`).
 - `import_flow.py` — folds any capture log into an anonymized `flow.json`.
 
 ## Protocol -> flow

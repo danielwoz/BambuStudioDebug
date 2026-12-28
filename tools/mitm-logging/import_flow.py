@@ -198,6 +198,21 @@ def build_step(rec, seq, step_id, path_template, body_template=None,
     return step
 
 
+APP_CERT_STATUS_RE = re.compile(r"^/v1/iot-service/api/user/applications/([^/]+)/status$")
+
+
+def anon_executable_info(v):
+    """Normalize the capture-session timezone in Windows executable-info."""
+    try:
+        j = json.loads(v)
+        if isinstance(j, dict) and isinstance(j.get("timezone"), str):
+            j["timezone"] = "<dynamic:timezone>"
+            return json.dumps(j, separators=(",", ":"), ensure_ascii=False)
+    except (ValueError, TypeError):
+        pass
+    return v
+
+
 def build_identity_block(recs):
     """Pick the most complete record and use its header order/values."""
     best = None
@@ -220,6 +235,8 @@ def build_identity_block(recs):
             values[k] = dv
         elif k.lower() == "authorization":
             values[k] = "<dynamic:Bearer access_token>"
+        elif k.lower() == "x-bbl-executable-info":
+            values[k] = anon_executable_info(v)
         else:
             values[k] = anon_str(v)
     return {"order": order, "values": values}
@@ -1273,8 +1290,24 @@ DRIVER_RECOGNIZERS = {
     "storage_list": recognize_storage_list,
     "ctrl_storage_list": recognize_ctrl_storage_list,
 }
+def recognize_app_cert_status(recs, args=None):
+    """GET /v1/iot-service/api/user/applications/<app-cert-id>/status (Windows startup)."""
+    recs = [r for r in recs if r.get("_proto") == "http"]
+    rec = next((r for r in recs if r["method"] == "GET"
+                and APP_CERT_STATUS_RE.match(r["path"])), None)
+    if rec is None:
+        raise SystemExit("app_cert_status: no GET /v1/iot-service/api/user/applications/<id>/status")
+    steps = [build_step(rec, 1, "get_app_cert_status",
+                       "/v1/iot-service/api/user/applications/{{app_cert_id}}/status")]
+    vars_ = {
+        "app_cert_id": {"kind": "input", "example": "GLOF0000000000-000000000000"},
+    }
+    return steps, vars_, {"printer_model": "account", "channel": "cloud"}
+
+
 HTTP_RECOGNIZERS = {
     "login": recognize_login,
+    "app_cert_status": recognize_app_cert_status,
     "filament_manager": recognize_filament_manager,
     "preset_sync": recognize_preset_sync,
     "preset_write": recognize_preset_write,

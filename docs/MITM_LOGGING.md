@@ -453,10 +453,14 @@ the genuine trace you captured — the exact thing to fix in OBN.
 The protocol table below was verified against the genuine `02.07.01.51` plugin.
 For BambuStudio `v02.09.02.65` the genuine plugin is `02.09.02.50`: the LAN
 connect/status path, headless probe and ABI tap were re-verified on `02.09.02.50`
-(H2D/H2S/A1 `pushall`), while the cloud-MQTT pin-patch rows remain scoped to
-`02.07.01.51` and need re-validation on `02.09.02.50`. Fixtures that have a
-harness driver are accepted by `wire_compliance_test` (`WIRE-COMPLIANCE OK`);
-the `lan_print` row below remains structural/vacuous until a LAN driver exists:
+(H2D/H2S/A1 `pushall`). On 2026-12-25 the cloud-MQTT pin-patch route was
+re-validated on `02.09.02.50`: `pin_patch.c`'s signature matched in the mapped
+plugin span, the delayed `PROCMEM` patch and sentinel-driven restore worked
+through `mqtt_cloud_relay.py` to `us.mqtt.bambulab.com`, and the relay
+certificate needed SAN `us.mqtt.bambulab.com` because this plugin also verifies
+the broker hostname. Fixtures that have a harness driver are accepted by
+`wire_compliance_test` (`WIRE-COMPLIANCE OK`); the `lan_print` row below remains
+structural/vacuous until a LAN driver exists:
 
 | Protocol / flow | Verified against | Result |
 |-----------------|------------------|--------|
@@ -531,9 +535,23 @@ no manual step.
 - **macOS** — same design; `DYLD_INSERT_LIBRARIES` + an interpose table replaces
   `LD_PRELOAD`, or use `mitmproxy` transparent mode with `pf`. The addon and
   `import_flow.py` are unchanged.
-- **Windows** — the plugin is a DLL using WinHTTP/schannel or bundled OpenSSL;
-  redirect via a hosts entry / WinDivert to a local mitmdump and add the CA to
-  the trust the plugin uses. The log format and importer are unchanged.
+- **Windows** — implemented under `tools/mitm-logging/windows/` for
+  BambuStudioDebug on the Windows build VM (`winbuild`). The Linux host runs
+  `capture_proxy.py` (a TLS-terminating proxy emitting the same wire-log
+  schema as `wire_addon.py`) and reaches the VM through an SSH reverse tunnel.
+  On the VM, `win_capture.ps1` maps `api.bambulab.com` to `127.0.0.2` in the
+  hosts file, maps `127.0.0.2:443` to the tunnel port with `netsh portproxy`,
+  trusts the capture CA in the Windows Root stores, and launches
+  BambuStudioDebug with an isolated `--datadir` and the genuine Windows plugin
+  DLLs under `plugins/`. It restores hosts/portproxy and removes the CA in a
+  `finally` block. First launch on an empty datadir needs the matching
+  `BambuStudio.conf` version seeded (otherwise Studio deletes `plugins/`) and
+  takes about a minute to copy the bundled preset profiles; the orchestrator
+  seeds the config and defaults the run window long enough. Import with
+  `import_flow.py --os windows`; `--flow app_cert_status` captures the genuine
+  plugin's startup app-cert status request. The OBN `wire_compliance_test`
+  target is still POSIX-only, so Windows fixtures are capture/evidence
+  artifacts until the harness is ported.
 
 ## Security
 
