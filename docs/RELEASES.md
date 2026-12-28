@@ -104,3 +104,16 @@ cmake -S <obn> -B <obn>/build -DOBN_BUILD_TESTS=ON -DOBN_VERSION=<ver>
 cmake --build <obn>/build --target wire_compliance_test
 <obn>/build/wire_compliance_test <path>/flow.json    # or: ctest -R wire_
 ```
+
+## OBN drop-in plugin defaults
+
+The drop-in plugin built for BambuStudioDebug is compiled from the same OBN
+tree with `-DOBN_DEFAULT_STOCK_PARITY=ON` (ApexSlice's network module recipe
+passes the same option). That seeds `stock_parity = 1` in `obn.conf`, and the
+setting stays overridable in `obn.conf` or with `stock_parity = 0`. Upstream
+OBN leaves the option `OFF`. With it on, the plugin follows the stock
+plugin's externally visible LAN sequence: one TLS/MQTT connection without a
+pre-connect peer-certificate snapshot, `security.app_cert_list` then
+`security.app_cert_install` after the list reply starts at the first LAN
+report, stock-style sequential MQTT sequence IDs, immediate LAN teardown on
+`disconnect_printer`, and no automatic reopen after an explicit disconnect.

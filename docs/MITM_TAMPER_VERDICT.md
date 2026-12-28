@@ -2,9 +2,13 @@
 
 > **Version scope:** every measurement and plugin offset below was taken with
 > genuine plugin `02.07.01.51` (Studio `02.07.01.57`). The genuine plugin for
-> BambuStudio `v02.09.02.65` is `02.09.02.50`; `pin_patch.c`'s signature and
-> verify-mode offset have not been re-validated against `02.09.02.50`. Re-run
-> the pin-patch probe before relying on cloud-MQTT capture at `02.09.02.65`.
+> BambuStudio `v02.09.02.65` is `02.09.02.50`. On 2026-12-25 `pin_patch.c`'s
+> signature/offset and the delayed-`PROCMEM`/sentinel-restore route were
+> re-validated against `02.09.02.50` through `mqtt_cloud_relay.py` to the real
+> cloud broker (signature matched in the mapped plugin span; patch and
+> sentinel-driven restore worked; the relay certificate needed SAN
+> `us.mqtt.bambulab.com`). The crash/tamper measurements below remain scoped
+> to `02.07.01.51`.
 
 ## Question
 
