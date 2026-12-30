@@ -867,13 +867,14 @@ def recognize_ssdp(recs, args):
         apacket = apacket.replace(usn, serial_anon(usn))
     _, alow = parse_ssdp(apacket)
 
-    # obn::ssdp::to_device_info_json mapping (dev_signal is always "")
+    # on_ssdp_msg device_info mapping; dev_signal carries DevSignal.bambu.com
+    # (present on A1, absent on H2 firmware).
     expect = {
         "dev_name": alow.get("devname.bambu.com", ""),
         "dev_id": alow.get("usn", ""),
         "dev_ip": alow.get("location", ""),
         "dev_type": alow.get("devmodel.bambu.com", ""),
-        "dev_signal": "",
+        "dev_signal": alow.get("devsignal.bambu.com", ""),
         "connect_type": alow.get("devconnect.bambu.com", ""),
         "bind_state": alow.get("devbind.bambu.com", ""),
         "sec_link": alow.get("devseclink.bambu.com", ""),

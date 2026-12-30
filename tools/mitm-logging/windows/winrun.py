@@ -32,7 +32,8 @@ VM_RUNNER = VM_ROOT + r"\win_runner\win_runner.exe"
 # Signed official launcher whose dir holds our runner as BambuStudio.dll,
 # so the process main module is Bambu-signed (host-signature gate).
 VM_LAUNCHER = r"W:\w\official\runner\bambu-studio.exe"
-VM_PLUGIN = VM_ROOT + r"\datadir\plugins\bambu_networking.dll"
+# WINRUN_PLUGIN selects another plugin DLL (e.g. an OBN build) on the VM.
+VM_PLUGIN = os.environ.get("WINRUN_PLUGIN") or VM_ROOT + r"\datadir\plugins\bambu_networking.dll"
 VM_CERT = r"W:\w\s\BambuStudioDebug\resources\cert\slicer_base64.cer"
 
 

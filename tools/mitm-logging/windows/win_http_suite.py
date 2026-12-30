@@ -92,7 +92,13 @@ def main():
     ap.add_argument("--session", default="", help="local change_user envelope to stage")
     ap.add_argument("--camera-settle", type=int, default=20)
     ap.add_argument("--launcher", action="store_true", help="host the runner via the signed official launcher")
+    ap.add_argument("--obn-conf", default="",
+                    help="obn.conf written into each run's data dir (OBN plugin builds)")
     a = ap.parse_args()
+    conf_files = ()
+    if a.obn_conf:
+        with open(a.obn_conf) as fi:
+            conf_files = (("dd\\obn.conf", fi.read()),)
 
     os.makedirs(a.raw_dir, mode=0o700, exist_ok=True)
     wr = WinRun(a.raw_dir)
@@ -139,7 +145,8 @@ def main():
             else:
                 args, printer = table[name]
                 code, local = wr.run("http_" + name, args[0], printer=printer,
-                                     extra=list(args[1:]) + common, timeout=240, launcher=a.launcher)
+                                     extra=list(args[1:]) + common, timeout=240, launcher=a.launcher,
+                                     secret_files=conf_files)
             time.sleep(1.0)
             n_after = sum(1 for _ in open(wire)) if os.path.exists(wire) else 0
             with open(os.path.join(local, "wire_range.txt"), "w") as fo:
