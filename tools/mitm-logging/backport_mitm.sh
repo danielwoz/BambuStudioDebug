@@ -156,8 +156,7 @@ graft_one() {
     return 0
   fi
 
-  git -C "$wt" -c user.name="danielwoz" -c user.email="35799546+danielwoz@users.noreply.github.com" \
-    commit -q -m "Add Linux MITM wire-capture tooling for BambuStudio ${ver}
+  git -C "$wt" commit -q -m "Add Linux MITM wire-capture tooling for BambuStudio ${ver}
 
 Additive graft of tools/mitm-logging + docs/MITM_LOGGING.md,
 docs/MITM_TAMPER_VERDICT.md, docs/SOCKLOG_LISTENER.md, docs/RELEASES.md and

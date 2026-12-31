@@ -74,3 +74,6 @@ tools/mitm-logging/socklog/*.so
 tools/mitm-logging/pin_patch.so
 tools/mitm-logging/bambusource_tap/*.so
 tools/mitm-logging/bambusource_tap/libBambuSource*.so
+# cloud_tap in-process plaintext capture build artifacts
+tools/mitm-logging/cloud_tap/cloud_tap.so
+tools/mitm-logging/__pycache__/
