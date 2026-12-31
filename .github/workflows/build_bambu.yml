@@ -124,6 +124,18 @@ jobs:
           choco install nsis
           choco install pkgconfiglite
 
+      - name: Pin CMake on Windows
+        if: inputs.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $ver = '4.3.6'
+          $sha = '570a0d6e1f84fda24b8cb5bb96465b164726c7c066ba44cdadd136ebcb8bf7bd'
+          $zip = "$env:RUNNER_TEMP\cmake-$ver.zip"
+          Invoke-WebRequest "https://github.com/Kitware/CMake/releases/download/v$ver/cmake-$ver-windows-x86_64.zip" -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $sha) { throw "cmake $ver checksum mismatch" }
+          Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
+          "$env:RUNNER_TEMP\cmake-$ver-windows-x86_64\bin" | Out-File -Append -FilePath $env:GITHUB_PATH -Encoding utf8
+
       - name: Build slicer Win
         if: inputs.os == 'windows-latest'
         working-directory: ${{ github.workspace }}
