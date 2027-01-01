@@ -10,6 +10,31 @@
 > `us.mqtt.bambulab.com`). The crash/tamper measurements below remain scoped
 > to `02.07.01.51`.
 
+## Scope — the exact binaries these addresses apply to
+
+The offsets in this document and in `pin_patch.c`, `checker_patch.c` and the
+`*_trace.c` shims belong to specific **Linux x86-64** `libbambu_networking.so`
+files, not to a version string:
+
+| Plugin | Size (bytes) | md5 | sha256 |
+|---|---|---|---|
+| `02.07.01.51` (crash/tamper measurements) | 14,775,608 | `f6f8a47bc30640090b0a84528b8e3c41` | `30fe34a6497891ad447dea2a37a20aaa43a873a2d9ed27102542993581ed1dc2` |
+| `02.09.02.50` (2026-12-25 pin-patch re-check) | 22,376,696 | `d0202acf9786415d2eb59c49c4c68a54` | `45321484b612e493296c92236062fec2326c3d4a92cc3d089df26a685fe0eadb` |
+
+Genuine plugins can differ in size even within one release family; other Linux
+`02.07.x` builds (14,643,648 B, md5 `58a95cf7…`; 15,705,656 B, md5
+`773221f9…`) do not share these offsets. Check the target's size and hash
+before relying on any address here.
+
+`pin_patch.c` finds the `ssl_verify_cert_chain` gate with an 18-byte signature
+that is independent of load address, so it keeps working wherever that byte
+pattern still matches. The raw checker offsets quoted below (`0x3f91db`,
+`+0x250f50`, `+0x2f2980`, `+0x10fd860`, …) are valid only for the `02.07.01.51`
+file above and have to be re-derived for any other build.
+
+The Windows `.dll` and macOS `.dylib` plugins are different binaries; none of
+these offsets apply to them.
+
 ## Question
 
 After the cloud-MQTT certificate pin is defeated with `pin_patch` (NOP-6 the
